@@ -1,0 +1,82 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate, authorize } from '../middleware/auth.js';
+import { dataService } from '../services/dataService.js';
+import { sendEmail } from '../services/email.js';
+
+const router = Router();
+router.use(authenticate, authorize('admin'));
+
+router.get('/analytics', async (_req, res, next) => {
+  try { const { data } = await dataService.get('/analytics/'); res.json(data); }
+  catch (error) { next(error); }
+});
+
+router.post('/appointments', async (req, res, next) => {
+  try {
+    const body = z.object({
+      customer_email: z.string().trim().email().max(254),
+      service_id: z.string().uuid(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+      address: z.string().trim().min(8).max(500),
+      notes: z.string().trim().max(1000).optional().default(''),
+    }).parse(req.body);
+
+    let customer;
+    try {
+      const response = await dataService.get('/users/by-email/', {
+        params: { email: body.customer_email.toLowerCase() },
+      });
+      customer = response.data;
+    } catch (error) {
+      if (error.response?.status === 404) {
+        return res.status(404).json({ message: 'Aucun compte client trouvé avec cette adresse e-mail.' });
+      }
+      return next(error);
+    }
+
+    if (customer.role !== 'customer' || !customer.is_active) {
+      return res.status(422).json({ message: 'Cette adresse ne correspond pas à un compte client actif.' });
+    }
+
+    const { data: service } = await dataService.get(`/services/${body.service_id}/`);
+    if (!service.is_active) return res.status(409).json({ message: 'Ce service n’est plus disponible.' });
+
+    const { data } = await dataService.post('/appointments/', {
+      service_id: service.id,
+      customer_id: customer.id,
+      provider_id: service.provider,
+      date: body.date,
+      time: body.time,
+      address: body.address,
+      notes: body.notes,
+    });
+
+    const io = req.app.get('io');
+    const notification = { type: 'booking_created', appointment: data };
+    io.to(`user:${customer.id}`).emit('notification', notification);
+    io.to(`user:${service.provider}`).emit('notification', notification);
+    await Promise.all([
+      sendEmail({
+        to: data.customer_email,
+        subject: 'New SYLAS delivery request',
+        text: `An administrator created a delivery request for ${data.service_title}.`,
+      }),
+      sendEmail({
+        to: data.provider_email,
+        subject: 'New SYLAS delivery request',
+        text: `A delivery request for ${data.service_title} is waiting in your provider workspace.`,
+      }),
+    ]);
+
+    return res.status(201).json(data);
+  } catch (error) {
+    if (error.response?.status === 400 && error.response?.data?.non_field_errors) {
+      return res.status(409).json({ message: error.response.data.non_field_errors[0] });
+    }
+    return next(error);
+  }
+});
+
+export default router;

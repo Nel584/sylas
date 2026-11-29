@@ -1,0 +1,433 @@
+import {
+  Activity, ArrowRight, BarChart3, Building2, CalendarDays, Check, CircleDollarSign,
+  Clock3, Download, FilePlus2, FileText, MapPin, PackageCheck, Plus, RefreshCw,
+  Search, ShieldCheck, Truck, UsersRound, WalletCards, XCircle,
+} from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import StatusBadge from '../components/StatusBadge';
+import { useApp } from '../lib/AppContext';
+import { money, prettyDate } from '../lib/format';
+import type { Appointment, AppointmentStatus } from '../lib/types';
+
+type AdminView = 'dashboard' | 'profile' | 'deliveries' | 'deliveryNew' | 'drivers' | 'tracking' | 'payments' | 'analytics';
+
+const viewCopy: Record<AdminView, { title: string; subtitle: string }> = {
+  dashboard: { title: 'Tableau de bord', subtitle: 'Suivez l’activité réelle de vos livraisons SYLAS.' },
+  profile: { title: 'Profil entreprise', subtitle: 'Consultez les informations du compte administrateur connecté.' },
+  deliveries: { title: 'Gestion des livraisons', subtitle: 'Recherchez et gérez les demandes enregistrées sur la plateforme.' },
+  deliveryNew: { title: 'Création de livraison', subtitle: 'Créez une demande pour un client déjà inscrit et choisissez un service disponible.' },
+  drivers: { title: 'Livreurs affectés', subtitle: 'Retrouvez les livreurs associés aux services et demandes de livraison.' },
+  tracking: { title: 'Suivi des livraisons', subtitle: 'Consultez les étapes de traitement déclarées pour chaque demande.' },
+  payments: { title: 'Paiements et factures', subtitle: 'Consultez les montants des prestations selon leur statut.' },
+  analytics: { title: 'Statistiques et rapports', subtitle: 'Analysez l’activité enregistrée et exportez les réservations.' },
+};
+
+const statusNames: Record<AppointmentStatus, string> = {
+  pending: 'En attente',
+  confirmed: 'Confirmée',
+  in_progress: 'En cours',
+  completion_requested: 'À confirmer',
+  completed: 'Livrée',
+  cancelled: 'Annulée',
+};
+
+const activeStatuses: AppointmentStatus[] = ['confirmed', 'in_progress', 'completion_requested'];
+
+function localDateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function tomorrowDate() {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  return localDateKey(date);
+}
+
+export default function AdminPage() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const {
+    user, analytics, appointments, services, loading, refreshData, updateAppointment, createAdminDelivery,
+  } = useApp();
+  const [updating, setUpdating] = useState<string | null>(null);
+  const [savingDelivery, setSavingDelivery] = useState(false);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | AppointmentStatus>('all');
+  const [deliveryForm, setDeliveryForm] = useState({
+    customer_email: '',
+    service_id: '',
+    date: tomorrowDate(),
+    time: '09:00',
+    address: '',
+    notes: '',
+  });
+
+  const lastSegment = pathname.split('/').filter(Boolean).pop() ?? 'admin';
+  const view: AdminView = lastSegment === 'admin' ? 'dashboard'
+    : lastSegment === 'new' ? 'deliveryNew'
+      : lastSegment in viewCopy ? lastSegment as AdminView : 'dashboard';
+  const copy = viewCopy[view];
+
+  const counts = useMemo(
+    () => Object.fromEntries((analytics?.users ?? []).map((item) => [item.role, item.count])),
+    [analytics],
+  );
+  const statusCounts = useMemo(() => {
+    const values = Object.fromEntries((analytics?.appointmentsByStatus ?? []).map((item) => [item.status, item.count]));
+    if (Object.keys(values).length) return values as Partial<Record<AppointmentStatus, number>>;
+    return appointments.reduce<Partial<Record<AppointmentStatus, number>>>((result, item) => {
+      result[item.status] = (result[item.status] ?? 0) + 1;
+      return result;
+    }, {});
+  }, [analytics, appointments]);
+  const totalDeliveries = Object.values(statusCounts).reduce((sum, count) => sum + Number(count ?? 0), 0);
+  const completedCount = Number(statusCounts.completed ?? 0);
+  const activeCount = activeStatuses.reduce((sum, status) => sum + Number(statusCounts[status] ?? 0), 0);
+  const cancelledCount = Number(statusCounts.cancelled ?? 0);
+  const completedJobs = appointments.filter((item) => item.status === 'completed');
+  const bookedValue = appointments.reduce((sum, item) => sum + item.amount, 0);
+  const completedValue = analytics?.grossBookingValue ?? completedJobs.reduce((sum, item) => sum + item.amount, 0);
+  const unsettledValue = appointments
+    .filter((item) => ['pending', 'confirmed', 'in_progress', 'completion_requested'].includes(item.status))
+    .reduce((sum, item) => sum + item.amount, 0);
+  const filteredAppointments = appointments.filter((item) => {
+    const matchesStatus = statusFilter === 'all' || item.status === statusFilter;
+    const query = search.trim().toLocaleLowerCase();
+    const matchesSearch = !query || `${item.id} ${item.serviceTitle} ${item.customer} ${item.provider} ${item.address}`.toLocaleLowerCase().includes(query);
+    return matchesStatus && matchesSearch;
+  });
+
+  const dailyActivity = useMemo(() => {
+    const today = new Date();
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (6 - index));
+      const dateKey = localDateKey(date);
+      const rows = appointments.filter((item) => item.date === dateKey);
+      return {
+        dateKey,
+        label: date.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', ''),
+        total: rows.length,
+        completed: rows.filter((item) => item.status === 'completed').length,
+      };
+    });
+  }, [appointments]);
+  const maxDailyActivity = Math.max(1, ...dailyActivity.map((item) => item.total));
+
+  const drivers = useMemo(() => {
+    const rows = new Map<string, {
+      id: string;
+      name: string;
+      city: string;
+      serviceCount: number;
+      jobs: Appointment[];
+      ratingTotal: number;
+      ratingCount: number;
+    }>();
+    for (const service of services) {
+      const current = rows.get(service.providerId) ?? {
+        id: service.providerId,
+        name: service.provider,
+        city: service.city,
+        serviceCount: 0,
+        jobs: [],
+        ratingTotal: 0,
+        ratingCount: 0,
+      };
+      current.serviceCount += 1;
+      current.ratingTotal += service.rating;
+      current.ratingCount += 1;
+      rows.set(service.providerId, current);
+    }
+    for (const job of appointments) {
+      const current = rows.get(job.providerId) ?? {
+        id: job.providerId,
+        name: job.provider,
+        city: '',
+        serviceCount: 0,
+        jobs: [],
+        ratingTotal: 0,
+        ratingCount: 0,
+      };
+      current.jobs.push(job);
+      rows.set(job.providerId, current);
+    }
+    return [...rows.values()].sort((a, b) => b.jobs.length - a.jobs.length || a.name.localeCompare(b.name));
+  }, [appointments, services]);
+
+  if (!user) return null;
+
+  const cancel = async (id: string) => {
+    setUpdating(id);
+    setError('');
+    try {
+      await updateAppointment(id, 'cancelled');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'La livraison n’a pas pu être annulée.');
+    } finally {
+      setUpdating(null);
+    }
+  };
+
+  const refresh = async () => {
+    setError('');
+    try {
+      await refreshData();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Impossible d’actualiser les données.');
+    }
+  };
+
+  const submitDelivery = async (event: FormEvent) => {
+    event.preventDefault();
+    setSavingDelivery(true);
+    setError('');
+    try {
+      await createAdminDelivery(deliveryForm);
+      navigate('/app/admin/deliveries');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'La création de la livraison a échoué.');
+    } finally {
+      setSavingDelivery(false);
+    }
+  };
+
+  const exportReport = () => {
+    const rows = [
+      ['ID', 'Service', 'Client', 'Livreur', 'Date', 'Heure', 'Statut', 'Montant FCFA'],
+      ...appointments.map((item) => [item.id, item.serviceTitle, item.customer, item.provider, item.date, item.time, statusNames[item.status], String(item.amount)]),
+    ];
+    const csv = rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(';')).join('\n');
+    const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `sylas-livraisons-${localDateKey(new Date())}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className={`dashboard-page admin-page admin-view-${view}`}>
+      {view === 'dashboard'
+        ? <section className="admin-welcome"><div><span className="eyebrow">Espace administrateur SYLAS</span><h1>Bonjour, {user.name} !</h1><p>{copy.subtitle}</p></div><Link className="button primary" to="/app/admin/deliveries/new"><Plus size={17} /> Créer une livraison</Link></section>
+        : <section className="admin-page-hero"><div><span className="eyebrow">Espace administrateur SYLAS</span><h1>{copy.title}</h1><p>{copy.subtitle}</p></div><img src="/images/sylas-home-courier.png" alt="" /></section>}
+
+      {error && <div className="auth-error" role="alert">{error}</div>}
+
+      {view === 'dashboard' && <>
+        <div className="admin-metric-grid">
+          <AdminMetric icon={Truck} label="Livraisons totales" value={totalDeliveries} detail={`${services.length} services actuellement publiés`} />
+          <AdminMetric icon={Check} label="Livraisons réussies" value={completedCount} detail={totalDeliveries ? `${Math.round(completedCount / totalDeliveries * 100)} % du total` : 'Aucune livraison enregistrée'} tone="success" />
+          <AdminMetric icon={Clock3} label="En cours" value={activeCount} detail="Confirmées ou en livraison" tone="warning" />
+          <AdminMetric icon={XCircle} label="Annulées" value={cancelledCount} detail="Demandes annulées" tone="danger" />
+        </div>
+
+        <div className="admin-dashboard-grid">
+          <section className="panel admin-panel">
+            <AdminPanelTitle icon={Activity} title="Activité des livraisons" action="/app/admin/analytics" actionLabel="Voir les rapports" />
+            <div className="admin-chart-legend"><span><i /> Toutes les livraisons</span><span><i /> Terminées</span></div>
+            <div className="admin-activity-chart" role="img" aria-label="Activité des livraisons des sept derniers jours">
+              {dailyActivity.map((day) => <div key={day.dateKey} title={`${day.dateKey} : ${day.total} demandes, ${day.completed} terminées`}>
+                <span className="admin-activity-bar"><i style={{ height: `${Math.max(4, day.total / maxDailyActivity * 100)}%` }} /><b style={{ height: `${Math.max(3, day.completed / maxDailyActivity * 100)}%` }} /></span>
+                <small>{day.label}</small>
+              </div>)}
+            </div>
+            <p className="admin-chart-caption">Demandes visibles dans l’historique chargé · 7 derniers jours</p>
+          </section>
+
+          <section className="panel admin-panel admin-status-panel">
+            <AdminPanelTitle icon={BarChart3} title="Répartition par statut" action="/app/admin/deliveries" actionLabel="Voir les livraisons" />
+            {Object.entries(statusNames).map(([status, label]) => {
+              const count = Number(statusCounts[status as AppointmentStatus] ?? 0);
+              return <div className="admin-status-row" key={status}><span>{label}</span><div><i style={{ width: `${totalDeliveries ? Math.max(count ? 3 : 0, count / totalDeliveries * 100) : 0}%` }} /></div><strong>{count}</strong></div>;
+            })}
+          </section>
+        </div>
+
+        <div className="admin-dashboard-grid">
+          <section className="panel admin-panel">
+            <AdminPanelTitle icon={UsersRound} title="Livreurs associés aux services" action="/app/admin/drivers" actionLabel="Voir les livreurs" />
+            {drivers.length ? <div className="admin-driver-list">{drivers.slice(0, 4).map((driver) => <div key={driver.id}><span className="admin-driver-avatar">{driver.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div><strong>{driver.name}</strong><small>{driver.city || 'Zone non renseignée'} · {driver.jobs.length} livraison(s)</small></div><b>{driver.serviceCount} service(s)</b></div>)}</div> : <AdminEmpty text="Aucun livreur n’est associé à une livraison ou à un service actif." />}
+          </section>
+          <section className="panel admin-panel">
+            <AdminPanelTitle icon={CircleDollarSign} title="Valeur des prestations" action="/app/admin/payments" actionLabel="Consulter le détail" />
+            <div className="admin-revenue-total">{money(completedValue)}</div>
+            <p className="admin-muted">Montant des prestations terminées · {completedCount} livraison(s)</p>
+            <div className="admin-revenue-secondary"><span>Montant de toutes les demandes chargées</span><strong>{money(bookedValue)}</strong></div>
+            <p className="admin-data-note">Ces montants sont ceux des réservations; aucun paiement réel n’est enregistré par la plateforme.</p>
+          </section>
+        </div>
+
+        <section className="panel admin-panel">
+          <AdminPanelTitle icon={PackageCheck} title="Dernières livraisons" action="/app/admin/deliveries" actionLabel="Tout voir" />
+          <DeliveriesTable jobs={appointments.slice(0, 5)} onCancel={cancel} updating={updating} />
+        </section>
+
+        <section className="admin-quick-actions">
+          <AdminQuickAction icon={FilePlus2} label="Créer une livraison" to="/app/admin/deliveries/new" />
+          <AdminQuickAction icon={MapPin} label="Suivre les livraisons" to="/app/admin/tracking" />
+          <AdminQuickAction icon={WalletCards} label="Paiements et factures" to="/app/admin/payments" />
+          <AdminQuickAction icon={BarChart3} label="Statistiques et rapports" to="/app/admin/analytics" />
+        </section>
+      </>}
+
+      {view === 'profile' && <div className="admin-profile-grid">
+        <section className="panel admin-panel">
+          <AdminPanelTitle icon={Building2} title="Informations du compte" />
+          <div className="admin-profile-card"><span className="admin-profile-avatar">{user.avatar}</span><div><h2>{user.name}</h2><span className="admin-verified"><ShieldCheck size={15} /> Accès administrateur</span></div></div>
+          <AdminInfoRow label="Nom du compte" value={user.name} />
+          <AdminInfoRow label="Adresse e-mail" value={user.email} />
+          <AdminInfoRow label="Ville" value={user.city || 'Non renseignée'} />
+          <AdminInfoRow label="Statut du compte" value={user.isActive ? 'Actif' : 'Désactivé'} />
+        </section>
+        <section className="panel admin-panel">
+          <AdminPanelTitle icon={ShieldCheck} title="Périmètre d’administration" />
+          <p className="admin-profile-description">Ce compte permet de consulter les livraisons de la plateforme, d’annuler les demandes éligibles, de créer une réservation pour un client existant et de consulter les statistiques disponibles.</p>
+          <p className="admin-data-note">Les coordonnées commerciales et le profil d’une entreprise ne sont pas encore enregistrés séparément du compte administrateur.</p>
+          <Link className="button secondary" to="/app/admin/analytics">Consulter les statistiques <ArrowRight size={16} /></Link>
+        </section>
+      </div>}
+
+      {view === 'deliveries' && <section className="panel admin-panel">
+        <AdminPanelTitle icon={PackageCheck} title="Toutes les livraisons" action="/app/admin/deliveries/new" actionLabel="Créer une livraison" />
+        <div className="admin-toolbar">
+          <label className="admin-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher une livraison, un client…" /></label>
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'all' | AppointmentStatus)} aria-label="Filtrer par statut">
+            <option value="all">Tous les statuts</option>
+            {Object.entries(statusNames).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+          </select>
+          <button className="button secondary small" onClick={() => void refresh()} disabled={loading}><RefreshCw size={15} /> Actualiser</button>
+        </div>
+        <DeliveriesTable jobs={filteredAppointments} onCancel={cancel} updating={updating} />
+      </section>}
+
+      {view === 'deliveryNew' && <div className="admin-create-grid">
+        <form className="panel admin-panel admin-delivery-form" onSubmit={(event) => void submitDelivery(event)}>
+          <AdminPanelTitle icon={FilePlus2} title="Nouvelle demande de livraison" />
+          <p className="admin-muted">La commande sera créée pour un client déjà inscrit. Le livreur et le prix seront repris du service choisi.</p>
+          <label>Adresse e-mail du client<input type="email" required maxLength={254} value={deliveryForm.customer_email} onChange={(event) => setDeliveryForm({ ...deliveryForm, customer_email: event.target.value })} placeholder="client@exemple.com" /></label>
+          <label>Service à réserver<select required value={deliveryForm.service_id} onChange={(event) => setDeliveryForm({ ...deliveryForm, service_id: event.target.value })}><option value="">Sélectionner un service</option>{services.map((service) => <option key={service.id} value={service.id}>{service.title} · {service.provider} · {money(service.price)}</option>)}</select></label>
+          <div className="admin-form-row"><label>Date<input type="date" required min={tomorrowDate()} value={deliveryForm.date} onChange={(event) => setDeliveryForm({ ...deliveryForm, date: event.target.value })} /></label><label>Heure<input type="time" required value={deliveryForm.time} onChange={(event) => setDeliveryForm({ ...deliveryForm, time: event.target.value })} /></label></div>
+          <label>Adresse de livraison<textarea required minLength={8} maxLength={500} rows={3} value={deliveryForm.address} onChange={(event) => setDeliveryForm({ ...deliveryForm, address: event.target.value })} placeholder="Quartier, rue et repères utiles" /></label>
+          <label>Instructions complémentaires<textarea maxLength={1000} rows={2} value={deliveryForm.notes} onChange={(event) => setDeliveryForm({ ...deliveryForm, notes: event.target.value })} placeholder="Facultatif" /></label>
+          <button className="button primary" type="submit" disabled={savingDelivery || !services.length}>{savingDelivery ? 'Création…' : 'Créer la livraison'} <ArrowRight size={17} /></button>
+          {!services.length && <AdminEmpty text="Aucun service actif n’est disponible pour créer une demande." />}
+        </form>
+        <aside className="panel admin-panel admin-summary-card">
+          <AdminPanelTitle icon={FileText} title="Récapitulatif" />
+          {deliveryForm.service_id ? (() => {
+            const service = services.find((item) => item.id === deliveryForm.service_id);
+            return service ? <><div className="admin-summary-line"><span>Service</span><strong>{service.title}</strong></div><div className="admin-summary-line"><span>Livreur associé</span><strong>{service.provider}</strong></div><div className="admin-summary-line"><span>Ville du service</span><strong>{service.city}</strong></div><div className="admin-summary-total"><span>Montant estimé</span><strong>{money(service.price)}</strong></div></> : null;
+          })() : <AdminEmpty text="Choisissez un service pour afficher son livreur et son montant." />}
+          <p className="admin-data-note">L’adresse e-mail doit appartenir à un compte client actif. La demande restera en attente de confirmation du livreur.</p>
+        </aside>
+      </div>}
+
+      {view === 'drivers' && <section className="panel admin-panel">
+        <AdminPanelTitle icon={UsersRound} title="Livreurs associés" action="/app/admin/deliveries" actionLabel="Voir les livraisons" />
+        {drivers.length ? <div className="table-wrap"><table className="admin-table"><thead><tr><th>Livreur</th><th>Zone connue</th><th>Services actifs</th><th>Livraisons associées</th><th>En cours</th><th>Note service</th></tr></thead><tbody>
+          {drivers.map((driver) => {
+            const onMission = driver.jobs.filter((job) => ['in_progress', 'completion_requested'].includes(job.status)).length;
+            const averageRating = driver.ratingCount ? driver.ratingTotal / driver.ratingCount : null;
+            return <tr key={driver.id}><td><strong>{driver.name}</strong><small>{driver.id.slice(0, 8)}</small></td><td>{driver.city || 'Non renseignée'}</td><td>{driver.serviceCount}</td><td>{driver.jobs.length}</td><td>{onMission}</td><td>{averageRating === null ? '—' : `${averageRating.toFixed(1)} / 5`}</td></tr>;
+          })}
+        </tbody></table></div> : <AdminEmpty text="Aucun livreur n’est visible dans les services et livraisons chargés." />}
+        <p className="admin-data-note">Le système ne stocke pas encore les numéros de téléphone, les disponibilités ni les positions GPS des livreurs.</p>
+      </section>}
+
+      {view === 'tracking' && <div className="admin-tracking-layout">
+        <section className="panel admin-panel">
+          <AdminPanelTitle icon={MapPin} title="Suivi d’avancement" />
+          <p className="admin-data-note">Le suivi temps réel GPS n’est pas disponible. Les étapes ci-dessous reflètent le statut déclaré pour chaque réservation.</p>
+          {appointments.length ? <div className="admin-tracking-list">{appointments.slice(0, 12).map((job) => <TrackingCard key={job.id} job={job} />)}</div> : <AdminEmpty text="Aucune livraison à suivre pour le moment." />}
+        </section>
+        <section className="panel admin-panel admin-location-panel"><MapPin size={28} /><strong>Suivi par adresse</strong><p>Les adresses de destination sont disponibles dans la gestion des livraisons. Aucune carte ni position du livreur n’est connectée actuellement.</p><Link className="text-link" to="/app/admin/deliveries">Ouvrir les livraisons <ArrowRight size={15} /></Link></section>
+      </div>}
+
+      {view === 'payments' && <>
+        <div className="admin-metric-grid admin-finance-metrics">
+          <AdminMetric icon={CircleDollarSign} label="Prestations terminées" value={money(completedValue)} detail={`${completedCount} livraisons terminées`} tone="success" />
+          <AdminMetric icon={Clock3} label="Prestations non terminées" value={money(unsettledValue)} detail="Demandes en attente ou actives" tone="warning" />
+          <AdminMetric icon={WalletCards} label="Montants chargés" value={money(bookedValue)} detail={`${appointments.length} réservations chargées`} />
+          <AdminMetric icon={FileText} label="Factures émises" value="Non suivi" detail="Aucune facture enregistrée" tone="muted" />
+        </div>
+        <section className="panel admin-panel">
+          <AdminPanelTitle icon={WalletCards} title="Historique des montants de réservation" />
+          <div className="admin-finance-warning"><ShieldCheck size={19} /><p>Cette plateforme ne traite pas encore les paiements et ne génère pas de factures. Les montants ci-dessous sont les prix des prestations, pas des encaissements ou des soldes.</p></div>
+          <DeliveriesTable jobs={appointments.filter((item) => item.status === 'completed' || item.status === 'completion_requested')} onCancel={cancel} updating={updating} finance />
+        </section>
+      </>}
+
+      {view === 'analytics' && <>
+        <div className="admin-metric-grid">
+          <AdminMetric icon={Truck} label="Livraisons totales" value={totalDeliveries} detail="Tous statuts confondus" />
+          <AdminMetric icon={Check} label="Taux de réussite" value={`${totalDeliveries ? Math.round(completedCount / totalDeliveries * 100) : 0} %`} detail={`${completedCount} livraisons terminées`} tone="success" />
+          <AdminMetric icon={UsersRound} label="Livreurs" value={counts.provider ?? 0} detail={`${counts.customer ?? 0} comptes clients`} />
+          <AdminMetric icon={CircleDollarSign} label="Valeur terminée" value={money(completedValue)} detail="Montants des prestations terminées" />
+        </div>
+        <div className="admin-dashboard-grid">
+          <section className="panel admin-panel">
+            <AdminPanelTitle icon={Activity} title="Livraisons des 7 derniers jours" />
+            <div className="admin-chart-legend"><span><i /> Toutes</span><span><i /> Terminées</span></div>
+            <div className="admin-activity-chart admin-large-chart" role="img" aria-label="Livraisons par jour sur sept jours">{dailyActivity.map((day) => <div key={day.dateKey} title={`${day.dateKey} : ${day.total} demandes, ${day.completed} terminées`}><span className="admin-activity-bar"><i style={{ height: `${Math.max(4, day.total / maxDailyActivity * 100)}%` }} /><b style={{ height: `${Math.max(3, day.completed / maxDailyActivity * 100)}%` }} /></span><small>{day.label}</small></div>)}</div>
+          </section>
+          <section className="panel admin-panel admin-status-panel">
+            <AdminPanelTitle icon={BarChart3} title="Répartition par statut" />
+            {Object.entries(statusNames).map(([status, label]) => <div className="admin-status-row" key={status}><span>{label}</span><div><i style={{ width: `${totalDeliveries ? Number(statusCounts[status as AppointmentStatus] ?? 0) / totalDeliveries * 100 : 0}%` }} /></div><strong>{statusCounts[status as AppointmentStatus] ?? 0}</strong></div>)}
+          </section>
+        </div>
+        <section className="panel admin-panel">
+          <AdminPanelTitle icon={FileText} title="Rapport des livraisons" action="/app/admin/deliveries" actionLabel="Consulter les données" />
+          <p className="admin-muted">Le rapport exporte les réservations actuellement chargées par l’API, avec leur statut, leur client, leur livreur et leur montant.</p>
+          <button className="button primary" onClick={exportReport}><Download size={17} /> Télécharger le rapport CSV</button>
+        </section>
+      </>}
+    </div>
+  );
+}
+
+function AdminMetric({ icon: Icon, label, value, detail, tone = 'default' }: { icon: typeof Truck; label: string; value: string | number; detail: string; tone?: 'default' | 'success' | 'warning' | 'danger' | 'muted' }) {
+  return <article className={`admin-metric-card ${tone}`}><span><Icon size={22} /></span><div><small>{label}</small><strong>{value}</strong><em>{detail}</em></div></article>;
+}
+
+function AdminPanelTitle({ icon: Icon, title, action, actionLabel }: { icon: typeof Truck; title: string; action?: string; actionLabel?: string }) {
+  return <div className="admin-panel-title"><h2><Icon size={19} />{title}</h2>{action && <Link to={action}>{actionLabel} <ArrowRight size={14} /></Link>}</div>;
+}
+
+function AdminQuickAction({ icon: Icon, label, to }: { icon: typeof Truck; label: string; to: string }) {
+  return <Link className="admin-quick-action" to={to}><span><Icon size={20} /></span><strong>{label}</strong><ArrowRight size={15} /></Link>;
+}
+
+function AdminInfoRow({ label, value }: { label: string; value: string }) {
+  return <div className="admin-info-row"><span>{label}</span><strong>{value}</strong></div>;
+}
+
+function AdminEmpty({ text }: { text: string }) {
+  return <div className="admin-empty"><PackageCheck size={24} /><span>{text}</span></div>;
+}
+
+function DeliveriesTable({ jobs, onCancel, updating, finance = false }: { jobs: Appointment[]; onCancel: (id: string) => void; updating: string | null; finance?: boolean }) {
+  if (!jobs.length) return <AdminEmpty text="Aucune livraison ne correspond à ces critères." />;
+  return <div className="table-wrap"><table className="admin-table"><thead><tr><th>Livraison</th><th>Date et heure</th><th>Client</th><th>{finance ? 'Montant réservé' : 'Livreur'}</th><th>Destination</th><th>Statut</th><th>Action</th></tr></thead><tbody>
+    {jobs.map((job) => <tr key={job.id}>
+      <td><strong>#{job.id.slice(0, 8).toUpperCase()}</strong><small>{job.serviceTitle}</small></td>
+      <td>{prettyDate(job.date)}<small>{job.time}</small></td>
+      <td>{job.customer}</td>
+      <td>{finance ? money(job.amount) : job.provider}</td>
+      <td>{job.address}</td>
+      <td><StatusBadge status={job.status} /></td>
+      <td>{['pending', 'confirmed'].includes(job.status) ? <button className="admin-cancel-button" disabled={updating === job.id} onClick={() => onCancel(job.id)}><XCircle size={14} /> Annuler</button> : <span className="admin-muted">—</span>}</td>
+    </tr>)}
+  </tbody></table></div>;
+}
+
+function TrackingCard({ job }: { job: Appointment }) {
+  const steps: Array<{ label: string; state: 'done' | 'active' | 'waiting' }> = [
+    { label: 'Demande créée', state: 'done' },
+    { label: 'Confirmée', state: ['confirmed', 'in_progress', 'completion_requested', 'completed'].includes(job.status) ? 'done' : 'waiting' },
+    { label: 'En cours de livraison', state: ['in_progress', 'completion_requested', 'completed'].includes(job.status) ? job.status === 'in_progress' ? 'active' : 'done' : 'waiting' },
+    { label: 'Livrée', state: job.status === 'completed' ? 'done' : job.status === 'completion_requested' ? 'active' : 'waiting' },
+  ];
+  return <article className="admin-tracking-card"><div className="admin-tracking-heading"><div><strong>#{job.id.slice(0, 8).toUpperCase()}</strong><small>{job.serviceTitle} · {job.customer}</small></div><StatusBadge status={job.status} /></div><div className="admin-tracking-steps">{steps.map((step) => <div className={step.state} key={step.label}><i>{step.state === 'done' ? <Check size={12} /> : null}</i><span>{step.label}</span></div>)}</div><div className="admin-tracking-footer"><span><CalendarDays size={14} />{prettyDate(job.date)} · {job.time}</span><span><MapPin size={14} />{job.address}</span></div></article>;
+}
