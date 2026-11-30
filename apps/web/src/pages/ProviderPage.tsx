@@ -2,7 +2,7 @@ import { ArrowRight, BadgeCheck, Bike, CalendarDays, Check, Clock3, DollarSign, 
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import StatusBadge from '../components/StatusBadge';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 import { money, prettyDate } from '../lib/format';
 import type { Appointment, AppointmentStatus } from '../lib/types';
 

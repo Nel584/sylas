@@ -1,6 +1,6 @@
 import { ArrowRight, CalendarCheck2, Clock3, MapPin, ShieldCheck, WalletCards } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 import { money, prettyDate } from '../lib/format';
 import StatusBadge from '../components/StatusBadge';
 import ServiceCard from '../components/ServiceCard';

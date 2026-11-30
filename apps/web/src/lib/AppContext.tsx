@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { io } from 'socket.io-client';
 import type { Analytics, Appointment, AppointmentStatus, Category, Notification, Role, Service, User } from './types';
 import { apiRequest, mapAnalytics, mapAppointment, mapCategory, mapService, mapUser } from './api';
+import { AppContext } from './appContextState';
 
 interface BookingInput {
   service: Service;
@@ -38,35 +39,6 @@ interface AdminDeliveryInput {
   address: string;
   notes?: string;
 }
-
-interface AppContextValue {
-  user: User | null;
-  authenticated: boolean;
-  initializing: boolean;
-  loading: boolean;
-  appointments: Appointment[];
-  services: Service[];
-  categories: Category[];
-  providerServices: Service[];
-  notifications: Notification[];
-  analytics: Analytics | null;
-  selectedService: Service | null;
-  toast: string | null;
-  login: (input: AuthInput) => Promise<User>;
-  register: (input: Required<AuthInput>) => Promise<User>;
-  loginDemo: (role: Role) => Promise<User>;
-  logout: () => void;
-  refreshData: () => Promise<void>;
-  openBooking: (service: Service) => void;
-  closeBooking: () => void;
-  bookService: (input: BookingInput) => Promise<Appointment>;
-  updateAppointment: (id: string, status: AppointmentStatus) => Promise<Appointment>;
-  createAdminDelivery: (input: AdminDeliveryInput) => Promise<Appointment>;
-  createService: (input: ServiceInput) => Promise<Service>;
-  showToast: (message: string) => void;
-}
-
-const AppContext = createContext<AppContextValue | undefined>(undefined);
 
 const demoCredentials: Record<Role, { email: string; password: string }> = {
   customer: { email: 'customer@homeserve.local', password: 'Password123!' },
@@ -301,10 +273,4 @@ export function AppProvider({ children }: { children: ReactNode }) {
     createService,
     showToast,
   }}>{children}</AppContext.Provider>;
-}
-
-export function useApp() {
-  const context = useContext(AppContext);
-  if (!context) throw new Error('useApp must be used within AppProvider');
-  return context;
 }

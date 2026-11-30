@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import Logo from '../components/Logo';
 import MobileBottomNav from '../components/MobileBottomNav';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 
 export default function DashboardLayout() {
   const { user, logout, notifications } = useApp();

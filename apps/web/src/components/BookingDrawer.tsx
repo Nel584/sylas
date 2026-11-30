@@ -1,7 +1,7 @@
 import { CalendarDays, Check, ChevronRight, Clock, MapPin, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { addDays, format } from 'date-fns';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 import { money } from '../lib/format';
 
 export default function BookingDrawer() {

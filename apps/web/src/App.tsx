@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { AppProvider, useApp } from './lib/AppContext';
+import { AppProvider } from './lib/AppContext';
+import { useApp } from './lib/useApp';
 import type { Role } from './lib/types';
 import { dashboardPathFor } from './lib/roles';
 import HomePage from './pages/HomePage';

@@ -1,6 +1,6 @@
 import { ArrowRight, Bike, Clock3, Crosshair, Headphones, Home, MapPin, PackageCheck, ShieldCheck, UserRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 import { dashboardPathFor } from '../lib/roles';
 
 export default function HomePage() {

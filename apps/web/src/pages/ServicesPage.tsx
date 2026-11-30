@@ -2,7 +2,7 @@ import { ArrowRight, BadgeCheck, Bike, MapPin, ShieldCheck, SlidersHorizontal, S
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import ServiceCard from '../components/ServiceCard';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 
 const deliveryServices = [
   { icon: Bike, title: 'Livraison rapide', description: 'Recevez vos colis en un temps record.' },

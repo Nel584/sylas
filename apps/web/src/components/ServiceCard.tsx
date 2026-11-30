@@ -2,7 +2,7 @@ import { BadgeCheck, Clock, MapPin, Star } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { Service } from '../lib/types';
 import { money } from '../lib/format';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 
 export default function ServiceCard({ service, compact = false }: { service: Service; compact?: boolean }) {
   const { openBooking, authenticated, user, showToast } = useApp();

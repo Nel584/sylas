@@ -1,7 +1,7 @@
 import { CalendarDays, Search, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 import { money, prettyDate } from '../lib/format';
 import StatusBadge from '../components/StatusBadge';
 import type { AppointmentStatus } from '../lib/types';

@@ -1,7 +1,7 @@
 import { ArrowRight, BadgeCheck, Bike, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck, Store, UserRound } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 import { dashboardPathFor } from '../lib/roles';
 import type { Role } from '../lib/types';
 

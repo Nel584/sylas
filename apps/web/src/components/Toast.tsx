@@ -1,5 +1,5 @@
 import { CheckCircle2 } from 'lucide-react';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 
 export default function Toast() {
   const { toast } = useApp();

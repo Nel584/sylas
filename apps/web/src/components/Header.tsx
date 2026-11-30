@@ -2,7 +2,7 @@ import { Bell, Building2, ChevronDown, Menu, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import Logo from './Logo';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 import { dashboardPathFor } from '../lib/roles';
 
 export default function Header() {

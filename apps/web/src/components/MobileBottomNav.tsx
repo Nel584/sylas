@@ -1,6 +1,6 @@
 import { Bike, ClipboardList, Home, UserRound } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
-import { useApp } from '../lib/AppContext';
+import { useApp } from '../lib/useApp';
 import { dashboardPathFor } from '../lib/roles';
 
 export default function MobileBottomNav() {
