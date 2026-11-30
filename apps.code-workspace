@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"path": "../HomeServe-main/apps"
+		},
+		{
+			"path": "../HomeServe-main/docs"
+		},
+		{
+			"path": "../HomeServe-main/services"
+		}
+	]
+}npm run de
