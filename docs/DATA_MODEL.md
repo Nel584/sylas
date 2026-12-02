@@ -7,6 +7,7 @@ erDiagram
     CATEGORY ||--o{ SERVICE : groups
     USER ||--o{ APPOINTMENT : customer
     USER ||--o{ APPOINTMENT : provider
+    USER ||--o{ WITHDRAWAL_REQUEST : requests
     SERVICE ||--o{ APPOINTMENT : booked_as
     USER ||--o{ NOTIFICATION : receives
 
@@ -60,6 +61,15 @@ erDiagram
       text message
       datetime read_at
     }
+    WITHDRAWAL_REQUEST {
+      uuid id PK
+      uuid provider_id FK
+      decimal amount
+      string payout_phone
+      string status
+      string admin_note
+      datetime processed_at
+    }
 ```
 
 ## Integrity rules
@@ -70,3 +80,5 @@ erDiagram
 - A provider cannot hold two non-cancelled appointments at the same date and time.
 - Appointment amount is copied from the service when a booking is created.
 - Terminal appointment states cannot be reopened through the public gateway.
+- Withdrawal requests are limited to completed-service amounts not already reserved by pending or paid requests; rejected requests release their amount.
+- Mobile Money transfers are manual and must be completed before an administrator marks a withdrawal request as paid.

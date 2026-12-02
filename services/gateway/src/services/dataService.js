@@ -3,6 +3,6 @@ import { config } from '../config.js';
 
 export const dataService = axios.create({
   baseURL: `${config.dataServiceUrl}/internal`,
-  timeout: 8000,
+  timeout: 5173,
   headers: { 'X-Internal-Key': config.internalServiceKey },
 });

@@ -45,7 +45,7 @@ Supported query parameters are passed to the data service, including `search`, `
 
 - `GET /appointments` — role-scoped appointments.
 - `GET /appointments/:id` — role-scoped appointment details.
-- `POST /appointments` — customer-only booking request.
+- `POST /appointments` — customer- or enterprise-only booking request.
 - `PATCH /appointments/:id/status` — ownership-checked, role-specific status transition.
 
 ```json
@@ -74,6 +74,18 @@ Customers may cancel only their own pending or confirmed appointment, and may ma
 ## Administration
 
 - `GET /admin/analytics` — admin-only marketplace aggregates.
+- `GET /admin/users` — admin-only list of customer, provider and enterprise accounts (admin accounts are excluded).
+- `PATCH /admin/users/:id/status` — admin-only reversible account activation toggle.
+
+The status request body is `{"is_active": false}` to deactivate or `true` to reactivate. Deactivation invalidates existing sessions and preserves the user's history.
+
+## Provider withdrawals
+
+- `GET /withdrawals` — provider-only own requests and completed-service balance; admin-only list of all requests.
+- `POST /withdrawals` — provider-only request against completed-service amounts not already reserved.
+- `PATCH /withdrawals/:id` — admin-only review with `status: "paid"` or `"rejected"` and an optional `admin_note`.
+
+Withdrawal processing is manual; the platform does not initiate Mobile Money transfers. Mark a request as paid only after completing the transfer. Rejected requests release their reserved amount.
 
 ## Health
 

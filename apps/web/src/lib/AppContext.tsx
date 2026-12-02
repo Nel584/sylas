@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 import type { Analytics, Appointment, AppointmentStatus, Category, Notification, Role, Service, User } from './types';
 import { apiRequest, mapAnalytics, mapAppointment, mapCategory, mapService, mapUser } from './api';
 import { AppContext } from './appContextState';
+import { statusLabel } from './format';
 
 interface BookingInput {
   service: Service;
@@ -12,12 +13,16 @@ interface BookingInput {
   notes?: string;
 }
 
-interface AuthInput {
+interface LoginInput {
   email: string;
   password: string;
-  name?: string;
-  role?: 'customer' | 'provider';
-  city?: string;
+}
+
+interface RegisterInput extends LoginInput {
+  name: string;
+  phone?: string;
+  role: 'customer' | 'provider' | 'enterprise';
+  city: string;
 }
 
 interface ServiceInput {
@@ -40,7 +45,7 @@ interface AdminDeliveryInput {
   notes?: string;
 }
 
-const demoCredentials: Record<Role, { email: string; password: string }> = {
+const demoCredentials: Record<Exclude<Role, 'enterprise'>, { email: string; password: string }> = {
   customer: { email: 'customer@homeserve.local', password: 'Password123!' },
   provider: { email: 'provider@homeserve.local', password: 'Password123!' },
   admin: { email: 'admin@homeserve.local', password: 'Password123!' },
@@ -140,9 +145,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       setNotifications((current) => [{
         id: `${Date.now()}`,
-        title: payload.type === 'booking_created' ? 'New booking request' : 'Appointment updated',
-        message: 'Your HomeServe workspace has new activity.',
-        time: 'Just now',
+        title: payload.type === 'booking_created' ? 'Nouvelle demande de livraison' : 'Livraison mise à jour',
+        message: 'Votre espace Sylas a reçu une nouvelle activité.',
+        time: 'À l’instant',
         read: false,
       }, ...current]);
     });
@@ -158,27 +163,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return normalized;
   };
 
-  const login = async ({ email, password }: AuthInput) => {
+  const login = async ({ email, password }: LoginInput) => {
     const result = await apiRequest<{ token: string; user: Record<string, unknown> }>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ identifier: email, password }),
     });
     const activeUser = await persistSession(result.token, result.user);
-    showToast('Welcome back to HomeServe.');
+    showToast('Bon retour sur Sylas.');
     return activeUser;
   };
 
-  const register = async ({ email, password, name, role, city }: Required<AuthInput>) => {
+  const register = async ({ email, password, name, phone, role, city }: RegisterInput) => {
     const result = await apiRequest<{ token: string; user: Record<string, unknown> }>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ email, password, name, role, city }),
+      body: JSON.stringify({ email, password, name, phone: phone || undefined, role, city }),
     });
     const activeUser = await persistSession(result.token, result.user);
-    showToast('Your HomeServe account is ready.');
+    showToast('Votre compte Sylas est prêt.');
     return activeUser;
   };
 
-  const loginDemo = (role: Role) => login(demoCredentials[role]);
+  const loginDemo = (role: Exclude<Role, 'enterprise'>) => login(demoCredentials[role]);
 
   const logout = () => {
     localStorage.removeItem('homeserve_token');
@@ -188,7 +193,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setProviderServices([]);
     setAnalytics(null);
     setNotifications([]);
-    showToast('Signed out successfully.');
+    showToast('Vous êtes déconnecté.');
   };
 
   const bookService = async ({ service, date, time, address, notes = '' }: BookingInput) => {
@@ -199,7 +204,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const appointment = mapAppointment(raw);
     setAppointments((current) => [appointment, ...current]);
     setSelectedService(null);
-    showToast('Booking request sent to the provider.');
+    showToast('Votre demande a été envoyée au livreur.');
     return appointment;
   };
 
@@ -214,7 +219,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const rawAnalytics = await apiRequest<Record<string, unknown>>('/admin/analytics');
       setAnalytics(mapAnalytics(rawAnalytics));
     }
-    showToast(`Appointment moved to ${status.replace('_', ' ')}.`);
+    showToast(`Le statut de la livraison est maintenant : ${statusLabel(status).toLocaleLowerCase()}.`);
     return updated;
   };
 
@@ -243,7 +248,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const created = mapService(raw);
     setServices((current) => [created, ...current]);
     setProviderServices((current) => [created, ...current]);
-    showToast('Service published to the marketplace.');
+    showToast('Votre service a été publié.');
     return created;
   };
 

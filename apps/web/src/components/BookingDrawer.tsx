@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { addDays, format } from 'date-fns';
 import { useApp } from '../lib/useApp';
 import { money } from '../lib/format';
+import { isCustomerRole } from '../lib/roles';
 
 export default function BookingDrawer() {
   const { selectedService, closeBooking, bookService, user } = useApp();
@@ -24,7 +25,7 @@ export default function BookingDrawer() {
     }
   }, [selectedService]);
 
-  if (!selectedService || user?.role !== 'customer') return null;
+  if (!selectedService || !user || !isCustomerRole(user.role)) return null;
 
   const submit = async () => {
     setError('');

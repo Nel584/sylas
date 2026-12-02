@@ -1,4 +1,5 @@
 import { format, parseISO } from 'date-fns';
+import { fr } from 'date-fns/locale';
 
 export const money = (value: number) => new Intl.NumberFormat('fr-BJ', {
   style: 'currency',
@@ -6,7 +7,7 @@ export const money = (value: number) => new Intl.NumberFormat('fr-BJ', {
   maximumFractionDigits: 0,
 }).format(value);
 
-export const prettyDate = (date: string) => format(parseISO(date), 'EEE, d MMM yyyy');
+export const prettyDate = (date: string) => format(parseISO(date), 'EEE d MMM yyyy', { locale: fr });
 
 const appointmentStatusLabels: Record<string, string> = {
   pending: 'En attente',

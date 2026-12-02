@@ -1,4 +1,4 @@
-import type { Analytics, Appointment, Category, Service, User } from './types';
+import type { AdminUser, Analytics, Appointment, Category, EnterpriseProfile, Service, User, WithdrawalRequest } from './types';
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api';
 const fallbackImage = 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=1200&q=80';
@@ -15,8 +15,8 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   });
 
   if (!response.ok) {
-    const payload = await response.json().catch(() => ({ message: 'Unexpected server error' }));
-    throw new Error(payload.message ?? 'Request failed');
+    const payload = await response.json().catch(() => ({ message: 'Une erreur inattendue est survenue.' }));
+    throw new Error(payload.message ?? 'La requête a échoué.');
   }
 
   if (response.status === 204) return undefined as T;
@@ -26,15 +26,16 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
 const durationLabel = (minutes: number) => {
   if (minutes < 60) return `${minutes} min`;
   const hours = minutes / 60;
-  return Number.isInteger(hours) ? `${hours} hour${hours === 1 ? '' : 's'}` : `${minutes} min`;
+  return Number.isInteger(hours) ? `${hours} h` : `${minutes} min`;
 };
 
 export function mapUser(raw: Record<string, unknown>): User {
-  const name = String(raw.name ?? 'HomeServe user');
+  const name = String(raw.name ?? 'Utilisateur Sylas');
   return {
     id: String(raw.id),
     name,
     email: String(raw.email),
+    phone: raw.phone ? String(raw.phone) : null,
     role: raw.role as User['role'],
     city: String(raw.city ?? ''),
     avatar: name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase(),
@@ -42,10 +43,37 @@ export function mapUser(raw: Record<string, unknown>): User {
   };
 }
 
+export function mapEnterpriseProfile(raw: Record<string, unknown>): EnterpriseProfile {
+  return {
+    businessName: String(raw.business_name ?? ''),
+    sector: String(raw.sector ?? ''),
+    rccm: String(raw.rccm ?? ''),
+    foundedOn: String(raw.founded_on ?? ''),
+    description: String(raw.description ?? ''),
+    phone: String(raw.phone ?? ''),
+    email: String(raw.email ?? ''),
+    address: String(raw.address ?? ''),
+    businessDays: String(raw.business_days ?? ''),
+    opensAt: String(raw.opens_at ?? '').slice(0, 5),
+    closesAt: String(raw.closes_at ?? '').slice(0, 5),
+    website: String(raw.website ?? ''),
+    logoUrl: String(raw.logo_url ?? ''),
+    coverUrl: String(raw.cover_url ?? ''),
+    verified: Boolean(raw.verified),
+  };
+}
+
 export function mapCategory(raw: Record<string, unknown>): Category {
+  const rawName = String(raw.name);
+  const frenchNames: Record<string, string> = {
+    cleaning: 'Nettoyage',
+    'appliance repair': 'Réparation d’appareils',
+    electrical: 'Électricité',
+    plumbing: 'Plomberie',
+  };
   return {
     id: String(raw.id),
-    name: String(raw.name),
+    name: frenchNames[rawName.toLocaleLowerCase()] ?? rawName,
     icon: String(raw.icon ?? 'Sparkles'),
     description: String(raw.description ?? ''),
   };
@@ -53,12 +81,19 @@ export function mapCategory(raw: Record<string, unknown>): Category {
 
 export function mapService(raw: Record<string, unknown>): Service {
   const durationMinutes = Number(raw.duration_minutes ?? 60);
+  const rawCategoryName = String(raw.category_name ?? raw.category);
+  const categoryNames: Record<string, string> = {
+    cleaning: 'Nettoyage',
+    'appliance repair': 'Réparation d’appareils',
+    electrical: 'Électricité',
+    plumbing: 'Plomberie',
+  };
   return {
     id: String(raw.id),
     providerId: String(raw.provider),
     title: String(raw.title),
     category: String(raw.category),
-    categoryName: String(raw.category_name ?? raw.category),
+    categoryName: categoryNames[rawCategoryName.toLocaleLowerCase()] ?? rawCategoryName,
     city: String(raw.city),
     price: Number(raw.price),
     priceUnit: String(raw.price_unit ?? 'visit'),
@@ -66,11 +101,39 @@ export function mapService(raw: Record<string, unknown>): Service {
     reviews: Number(raw.review_count ?? 0),
     durationMinutes,
     duration: durationLabel(durationMinutes),
-    provider: String(raw.provider_name ?? 'HomeServe provider'),
+    provider: String(raw.provider_name ?? 'Livreur Sylas'),
     verified: Boolean(raw.provider_verified),
     image: String(raw.image_url || fallbackImage),
     description: String(raw.description ?? ''),
     isActive: Boolean(raw.is_active ?? true),
+  };
+}
+
+export function mapWithdrawalRequest(raw: Record<string, unknown>): WithdrawalRequest {
+  return {
+    id: String(raw.id),
+    providerId: String(raw.provider),
+    providerName: String(raw.provider_name ?? ''),
+    providerEmail: String(raw.provider_email ?? ''),
+    amount: Number(raw.amount),
+    payoutPhone: String(raw.payout_phone),
+    status: raw.status as WithdrawalRequest['status'],
+    adminNote: String(raw.admin_note ?? ''),
+    createdAt: String(raw.created_at),
+    processedAt: raw.processed_at ? String(raw.processed_at) : null,
+  };
+}
+
+export function mapAdminUser(raw: Record<string, unknown>): AdminUser {
+  return {
+    id: String(raw.id),
+    name: String(raw.name),
+    email: String(raw.email),
+    phone: raw.phone ? String(raw.phone) : null,
+    role: raw.role as AdminUser['role'],
+    city: String(raw.city ?? ''),
+    isActive: Boolean(raw.is_active),
+    createdAt: String(raw.created_at),
   };
 }
 

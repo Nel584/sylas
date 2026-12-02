@@ -1,17 +1,17 @@
-import { Bike, ClipboardList, Home, UserRound } from 'lucide-react';
+import { ClipboardList, Home, MapPin, UserRound } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useApp } from '../lib/useApp';
-import { dashboardPathFor } from '../lib/roles';
+import { dashboardPathFor, isCustomerRole } from '../lib/roles';
 
 export default function MobileBottomNav() {
   const { user } = useApp();
   const accountPath = user ? dashboardPathFor(user.role) : '/login';
-  const workPath = user?.role === 'customer' ? '/app/appointments' : user ? accountPath : '/login?next=%2Fapp%2Fappointments';
+  const workPath = user && isCustomerRole(user.role) ? '/app/appointments' : user ? accountPath : '/login?next=%2Fapp%2Fappointments';
   const workLabel = user?.role === 'provider' ? 'Livraisons' : 'Mes courses';
   const items = [
     { to: '/', label: 'Accueil', icon: Home, end: true },
     { to: workPath, label: workLabel, icon: ClipboardList, end: false },
-    { to: '/services', label: 'Livreurs', icon: Bike, end: false },
+    { to: '/tarifs#tarifs', label: 'Tarifs', icon: MapPin, end: false },
     { to: accountPath, label: 'Compte', icon: UserRound, end: false },
   ];
 

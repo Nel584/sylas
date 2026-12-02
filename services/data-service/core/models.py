@@ -9,17 +9,33 @@ class TimeStampedModel(models.Model):
         abstract = True
 
 class User(TimeStampedModel):
-    ROLE_CHOICES = [('customer', 'Customer'), ('provider', 'Provider'), ('admin', 'Admin')]
+    ROLE_CHOICES = [('customer', 'Customer'), ('provider', 'Provider'), ('enterprise', 'Enterprise'), ('admin', 'Admin')]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=120)
     email = models.EmailField(unique=True)
+    phone = models.CharField(max_length=16, unique=True, null=True, blank=True)
     password_hash = models.CharField(max_length=255)
+    token_version = models.PositiveIntegerField(default=0)
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='customer')
     city = models.CharField(max_length=80)
     is_active = models.BooleanField(default=True)
 
     def __str__(self):
         return self.email
+
+class PasswordResetChallenge(TimeStampedModel):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='password_reset_challenges')
+    code_hash = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    reset_token_hash = models.CharField(max_length=64, blank=True)
+    reset_expires_at = models.DateTimeField(null=True, blank=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'created_at'])]
 
 class Category(TimeStampedModel):
     id = models.SlugField(primary_key=True, max_length=60)
@@ -39,6 +55,41 @@ class ProviderProfile(TimeStampedModel):
     rating = models.DecimalField(max_digits=3, decimal_places=2, default=0)
     review_count = models.PositiveIntegerField(default=0)
     service_radius_km = models.PositiveIntegerField(default=15)
+
+class EnterpriseProfile(TimeStampedModel):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='enterprise_profile')
+    business_name = models.CharField(max_length=140)
+    sector = models.CharField(max_length=100, blank=True)
+    rccm = models.CharField(max_length=80, blank=True)
+    founded_on = models.DateField(null=True, blank=True)
+    description = models.TextField(blank=True)
+    phone = models.CharField(max_length=16, blank=True)
+    email = models.EmailField(blank=True)
+    address = models.TextField(blank=True)
+    business_days = models.CharField(max_length=100, blank=True)
+    opens_at = models.TimeField(null=True, blank=True)
+    closes_at = models.TimeField(null=True, blank=True)
+    website = models.URLField(blank=True)
+    logo_url = models.URLField(blank=True)
+    cover_url = models.URLField(blank=True)
+    verified = models.BooleanField(default=False)
+
+class WithdrawalRequest(TimeStampedModel):
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('paid', 'Paid'),
+        ('rejected', 'Rejected'),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.ForeignKey(User, on_delete=models.PROTECT, related_name='withdrawal_requests')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    payout_phone = models.CharField(max_length=16)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='pending')
+    admin_note = models.CharField(max_length=500, blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
 
 class Service(TimeStampedModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

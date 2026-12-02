@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import type { Service } from '../lib/types';
 import { money } from '../lib/format';
 import { useApp } from '../lib/useApp';
+import { isCustomerRole } from '../lib/roles';
 
 export default function ServiceCard({ service, compact = false }: { service: Service; compact?: boolean }) {
   const { openBooking, authenticated, user, showToast } = useApp();
@@ -10,11 +11,11 @@ export default function ServiceCard({ service, compact = false }: { service: Ser
 
   const book = () => {
     if (!authenticated || !user) {
-      navigate('/login?next=/services');
+      navigate('/login?next=%2Ftarifs%23tarifs');
       return;
     }
-    if (user.role !== 'customer') {
-      showToast('Only customer accounts can create bookings.');
+    if (!isCustomerRole(user.role)) {
+      showToast('Seuls les comptes Particulier et Entreprise peuvent réserver.');
       return;
     }
     openBooking(service);

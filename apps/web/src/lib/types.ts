@@ -1,14 +1,34 @@
-export type Role = 'customer' | 'provider' | 'admin';
+export type Role = 'customer' | 'provider' | 'enterprise' | 'admin';
 export type AppointmentStatus = 'pending' | 'confirmed' | 'in_progress' | 'completion_requested' | 'completed' | 'cancelled';
+export type WithdrawalStatus = 'pending' | 'paid' | 'rejected';
 
 export interface User {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
   role: Role;
   city: string;
   avatar: string;
   isActive: boolean;
+}
+
+export interface EnterpriseProfile {
+  businessName: string;
+  sector: string;
+  rccm: string;
+  foundedOn: string;
+  description: string;
+  phone: string;
+  email: string;
+  address: string;
+  businessDays: string;
+  opensAt: string;
+  closesAt: string;
+  website: string;
+  logoUrl: string;
+  coverUrl: string;
+  verified: boolean;
 }
 
 export interface Category {
@@ -70,4 +90,28 @@ export interface Analytics {
   completedJobs: number;
   grossBookingValue: number;
   activeServices: number;
+}
+
+export interface WithdrawalRequest {
+  id: string;
+  providerId: string;
+  providerName: string;
+  providerEmail: string;
+  amount: number;
+  payoutPhone: string;
+  status: WithdrawalStatus;
+  adminNote: string;
+  createdAt: string;
+  processedAt: string | null;
+}
+
+export interface AdminUser {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  role: Exclude<Role, 'admin'>;
+  city: string;
+  isActive: boolean;
+  createdAt: string;
 }

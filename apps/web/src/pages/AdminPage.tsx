@@ -1,19 +1,21 @@
 import {
   Activity, ArrowRight, BarChart3, Building2, CalendarDays, Check, CircleDollarSign,
   Clock3, Download, FilePlus2, FileText, MapPin, PackageCheck, Plus, RefreshCw,
-  Search, ShieldCheck, Truck, UsersRound, WalletCards, XCircle,
+  Search, ShieldCheck, Truck, UsersRound, WalletCards, XCircle, Ban, CheckCircle2,
 } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
+import { apiRequest, mapAdminUser, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
 import { money, prettyDate } from '../lib/format';
-import type { Appointment, AppointmentStatus } from '../lib/types';
+import type { AdminUser, Appointment, AppointmentStatus, WithdrawalRequest, WithdrawalStatus } from '../lib/types';
 
-type AdminView = 'dashboard' | 'profile' | 'deliveries' | 'deliveryNew' | 'drivers' | 'tracking' | 'payments' | 'analytics';
+type AdminView = 'dashboard' | 'profile' | 'deliveries' | 'deliveryNew' | 'drivers' | 'tracking' | 'payments' | 'analytics' | 'users';
 
-const viewCopy: Record<AdminView, { title: string; subtitle: string }> = {
-  dashboard: { title: 'Tableau de bord', subtitle: 'Suivez l’activité réelle de vos livraisons SYLAS.' },
+const viewCopy: Record<AdminView, { title: string; subtitle: ReactNode }> = {
+  dashboard: { title: 'Tableau de bord', subtitle: <>Suivez l’activité réelle de vos livraisons <BrandName />.</> },
   profile: { title: 'Profil entreprise', subtitle: 'Consultez les informations du compte administrateur connecté.' },
   deliveries: { title: 'Gestion des livraisons', subtitle: 'Recherchez et gérez les demandes enregistrées sur la plateforme.' },
   deliveryNew: { title: 'Création de livraison', subtitle: 'Créez une demande pour un client déjà inscrit et choisissez un service disponible.' },
@@ -21,6 +23,7 @@ const viewCopy: Record<AdminView, { title: string; subtitle: string }> = {
   tracking: { title: 'Suivi des livraisons', subtitle: 'Consultez les étapes de traitement déclarées pour chaque demande.' },
   payments: { title: 'Paiements et factures', subtitle: 'Consultez les montants des prestations selon leur statut.' },
   analytics: { title: 'Statistiques et rapports', subtitle: 'Analysez l’activité enregistrée et exportez les réservations.' },
+  users: { title: 'Gestion des comptes', subtitle: 'Consultez les comptes particuliers, livreurs et entreprises, puis désactivez ou réactivez leur accès.' },
 };
 
 const statusNames: Record<AppointmentStatus, string> = {
@@ -33,6 +36,16 @@ const statusNames: Record<AppointmentStatus, string> = {
 };
 
 const activeStatuses: AppointmentStatus[] = ['confirmed', 'in_progress', 'completion_requested'];
+const accountRoleNames: Record<AdminUser['role'], string> = {
+  provider: 'Livreur / marchand',
+  customer: 'Particulier',
+  enterprise: 'Entreprise',
+};
+const withdrawalStatusNames: Record<WithdrawalStatus, string> = {
+  pending: 'En attente',
+  paid: 'Versé manuellement',
+  rejected: 'Refusé',
+};
 
 function localDateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -55,6 +68,14 @@ export default function AdminPage() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | AppointmentStatus>('all');
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersReloadKey, setUsersReloadKey] = useState(0);
+  const [updatingUser, setUpdatingUser] = useState<string | null>(null);
+  const [userToToggle, setUserToToggle] = useState<AdminUser | null>(null);
+  const [withdrawalRows, setWithdrawalRows] = useState<WithdrawalRequest[]>([]);
+  const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
+  const [updatingWithdrawal, setUpdatingWithdrawal] = useState<string | null>(null);
   const [deliveryForm, setDeliveryForm] = useState({
     customer_email: '',
     service_id: '',
@@ -69,6 +90,43 @@ export default function AdminPage() {
     : lastSegment === 'new' ? 'deliveryNew'
       : lastSegment in viewCopy ? lastSegment as AdminView : 'dashboard';
   const copy = viewCopy[view];
+
+  useEffect(() => {
+    if (view !== 'users') return undefined;
+    let active = true;
+    const loadUsers = async () => {
+      setUsersLoading(true);
+      setError('');
+      try {
+        const rows = await apiRequest<Array<Record<string, unknown>>>('/admin/users');
+        if (active) setAdminUsers(rows.map(mapAdminUser));
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : 'Impossible de charger les comptes.');
+      } finally {
+        if (active) setUsersLoading(false);
+      }
+    };
+    void loadUsers();
+    return () => { active = false; };
+  }, [view, usersReloadKey]);
+
+  useEffect(() => {
+    if (view !== 'payments') return undefined;
+    let active = true;
+    const loadWithdrawals = async () => {
+      setWithdrawalsLoading(true);
+      try {
+        const rows = await apiRequest<Array<Record<string, unknown>>>('/withdrawals');
+        if (active) setWithdrawalRows(rows.map(mapWithdrawalRequest));
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : 'Impossible de charger les demandes de retrait.');
+      } finally {
+        if (active) setWithdrawalsLoading(false);
+      }
+    };
+    void loadWithdrawals();
+    return () => { active = false; };
+  }, [view]);
 
   const counts = useMemo(
     () => Object.fromEntries((analytics?.users ?? []).map((item) => [item.role, item.count])),
@@ -193,6 +251,43 @@ export default function AdminPage() {
     }
   };
 
+  const confirmUserStatus = async () => {
+    if (!userToToggle) return;
+    const selectedUser = userToToggle;
+    setUpdatingUser(selectedUser.id);
+    setError('');
+    try {
+      const updated = await apiRequest<Record<string, unknown>>(`/admin/users/${selectedUser.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: !selectedUser.isActive }),
+      });
+      const mapped = mapAdminUser(updated);
+      setAdminUsers((current) => current.map((item) => item.id === mapped.id ? mapped : item));
+      setUserToToggle(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'La modification du compte a échoué.');
+    } finally {
+      setUpdatingUser(null);
+    }
+  };
+
+  const reviewWithdrawal = async (item: WithdrawalRequest, status: Exclude<WithdrawalStatus, 'pending'>) => {
+    setUpdatingWithdrawal(item.id);
+    setError('');
+    try {
+      const updated = await apiRequest<Record<string, unknown>>(`/withdrawals/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      const mapped = mapWithdrawalRequest(updated);
+      setWithdrawalRows((current) => current.map((row) => row.id === mapped.id ? mapped : row));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Le traitement de la demande a échoué.');
+    } finally {
+      setUpdatingWithdrawal(null);
+    }
+  };
+
   const exportReport = () => {
     const rows = [
       ['ID', 'Service', 'Client', 'Livreur', 'Date', 'Heure', 'Statut', 'Montant FCFA'],
@@ -210,8 +305,8 @@ export default function AdminPage() {
   return (
     <div className={`dashboard-page admin-page admin-view-${view}`}>
       {view === 'dashboard'
-        ? <section className="admin-welcome"><div><span className="eyebrow">Espace administrateur SYLAS</span><h1>Bonjour, {user.name} !</h1><p>{copy.subtitle}</p></div><Link className="button primary" to="/app/admin/deliveries/new"><Plus size={17} /> Créer une livraison</Link></section>
-        : <section className="admin-page-hero"><div><span className="eyebrow">Espace administrateur SYLAS</span><h1>{copy.title}</h1><p>{copy.subtitle}</p></div><img src="/images/sylas-home-courier.png" alt="" /></section>}
+        ? <section className="admin-welcome"><div><span className="eyebrow">Espace administrateur <BrandName /></span><h1>Bonjour, {user.name} !</h1><p>{copy.subtitle}</p></div><Link className="button primary" to="/app/admin/deliveries/new"><Plus size={17} /> Créer une livraison</Link></section>
+        : <section className="admin-page-hero"><div><span className="eyebrow">Espace administrateur <BrandName /></span><h1>{copy.title}</h1><p>{copy.subtitle}</p></div><img src="/images/sylas-home-courier.png" alt="" /></section>}
 
       {error && <div className="auth-error" role="alert">{error}</div>}
 
@@ -357,6 +452,13 @@ export default function AdminPage() {
           <div className="admin-finance-warning"><ShieldCheck size={19} /><p>Cette plateforme ne traite pas encore les paiements et ne génère pas de factures. Les montants ci-dessous sont les prix des prestations, pas des encaissements ou des soldes.</p></div>
           <DeliveriesTable jobs={appointments.filter((item) => item.status === 'completed' || item.status === 'completion_requested')} onCancel={cancel} updating={updating} finance />
         </section>
+        <section className="panel admin-panel">
+          <AdminPanelTitle icon={WalletCards} title="Demandes de retrait des livreurs" />
+          <p className="admin-data-note">Les versements sont manuels. Ne confirmez un retrait qu’après avoir effectué le transfert Mobile Money.</p>
+          {withdrawalsLoading ? <AdminEmpty text="Chargement des demandes de retrait…" /> : withdrawalRows.length ? <div className="table-wrap"><table className="admin-table"><thead><tr><th>Livreur</th><th>Numéro Mobile Money</th><th>Montant</th><th>Date</th><th>Statut</th><th>Action</th></tr></thead><tbody>
+            {withdrawalRows.map((item) => <tr key={item.id}><td><strong>{item.providerName}</strong><small>{item.providerEmail}</small></td><td>{item.payoutPhone}</td><td>{money(item.amount)}</td><td>{prettyDate(item.createdAt.slice(0, 10))}</td><td>{withdrawalStatusNames[item.status]}</td><td>{item.status === 'pending' ? <div className="admin-withdrawal-actions"><button className="admin-cancel-button" disabled={updatingWithdrawal === item.id} onClick={() => void reviewWithdrawal(item, 'paid')}><CheckCircle2 size={14} /> Confirmer le versement</button><button className="admin-cancel-button danger" disabled={updatingWithdrawal === item.id} onClick={() => void reviewWithdrawal(item, 'rejected')}><XCircle size={14} /> Refuser</button></div> : item.adminNote || '—'}</td></tr>)}
+          </tbody></table></div> : <AdminEmpty text="Aucune demande de retrait pour le moment." />}
+        </section>
       </>}
 
       {view === 'analytics' && <>
@@ -383,6 +485,24 @@ export default function AdminPage() {
           <button className="button primary" onClick={exportReport}><Download size={17} /> Télécharger le rapport CSV</button>
         </section>
       </>}
+
+      {view === 'users' && <section className="panel admin-panel">
+        <AdminPanelTitle icon={UsersRound} title="Comptes de la plateforme" />
+        <div className="admin-toolbar">
+          <label className="admin-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un nom, un e-mail ou un téléphone…" /></label>
+          <button className="button secondary small" onClick={() => setUsersReloadKey((key) => key + 1)} disabled={usersLoading}><RefreshCw size={15} /> Actualiser</button>
+        </div>
+        {usersLoading ? <AdminEmpty text="Chargement des comptes…" /> : (() => {
+          const query = search.trim().toLocaleLowerCase();
+          const rows = adminUsers.filter((item) => `${item.name} ${item.email} ${item.phone ?? ''} ${accountRoleNames[item.role]}`.toLocaleLowerCase().includes(query));
+          return rows.length ? <div className="table-wrap"><table className="admin-table"><thead><tr><th>Compte</th><th>Type</th><th>Téléphone</th><th>Ville</th><th>Statut</th><th>Action administrateur</th></tr></thead><tbody>
+            {rows.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.email}</small></td><td>{accountRoleNames[item.role]}</td><td>{item.phone || 'Non renseigné'}</td><td>{item.city || 'Non renseignée'}</td><td><span className={`admin-account-status ${item.isActive ? 'active' : 'inactive'}`}>{item.isActive ? 'Actif' : 'Désactivé'}</span></td><td><button className={`admin-account-action ${item.isActive ? 'disable' : 'enable'}`} disabled={updatingUser === item.id} onClick={() => setUserToToggle(item)}>{item.isActive ? <><Ban size={14} /> Désactiver</> : <><Check size={14} /> Réactiver</>}</button></td></tr>)}
+          </tbody></table></div> : <AdminEmpty text={adminUsers.length ? 'Aucun compte ne correspond à la recherche.' : 'Aucun compte client, livreur ou entreprise à afficher.'} />;
+        })()}
+        <p className="admin-data-note">La désactivation bloque la connexion sans supprimer le compte ni son historique. Les comptes administrateurs ne sont pas modifiables depuis cette page.</p>
+      </section>}
+
+      {userToToggle && <div className="provider-logout-backdrop"><section className="provider-logout-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-account-toggle-title"><span>{userToToggle.isActive ? <Ban size={36} /> : <CheckCircle2 size={36} />}</span><h2 id="admin-account-toggle-title">{userToToggle.isActive ? 'Désactiver ce compte ?' : 'Réactiver ce compte ?'}</h2><p>{userToToggle.isActive ? `Le compte de ${userToToggle.name} ne pourra plus se connecter. Son historique sera conservé.` : `Le compte de ${userToToggle.name} pourra de nouveau se connecter.`}</p><div><button className="button secondary" onClick={() => setUserToToggle(null)} disabled={updatingUser !== null}>Annuler</button><button className="button primary" onClick={() => void confirmUserStatus()} disabled={updatingUser !== null}>{updatingUser ? 'Mise à jour…' : userToToggle.isActive ? 'Désactiver le compte' : 'Réactiver le compte'}</button></div></section></div>}
     </div>
   );
 }
