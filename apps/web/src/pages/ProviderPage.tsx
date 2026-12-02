@@ -1,10 +1,12 @@
 import { ArrowRight, BadgeCheck, Bike, CalendarDays, Check, Clock3, DollarSign, LifeBuoy, MapPin, PackageCheck, Plus, Search, Settings, ShieldCheck, Star, UserRound, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
+import { apiRequest, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
 import { money, prettyDate } from '../lib/format';
-import type { Appointment, AppointmentStatus } from '../lib/types';
+import type { Appointment, AppointmentStatus, WithdrawalRequest } from '../lib/types';
 
 const emptyService = {
   category: 'cleaning',
@@ -20,12 +22,12 @@ const emptyService = {
 const activeStatuses: AppointmentStatus[] = ['confirmed', 'in_progress', 'completion_requested'];
 
 const viewCopy = {
-  dashboard: { title: 'Bonjour', subtitle: 'Prêt à livrer et à gagner avec SYLAS ?' },
+  dashboard: { title: 'Bonjour', subtitle: <>Prêt à livrer et à gagner avec <BrandName /> ?</> },
   courses: { title: 'Mes courses', subtitle: 'Consultez les nouvelles demandes et prenez-les en charge.' },
   livraisons: { title: 'Mes livraisons', subtitle: 'Suivez les courses que vous avez acceptées.' },
   revenus: { title: 'Mes revenus', subtitle: 'Consultez la valeur de vos prestations terminées.' },
   historique: { title: 'Mon historique', subtitle: 'Retrouvez les courses clôturées et leur statut.' },
-  profil: { title: 'Mon profil', subtitle: 'Les informations disponibles sur votre compte SYLAS.' },
+  profil: { title: 'Mon profil', subtitle: <>Les informations disponibles sur votre compte <BrandName />.</> },
   parametres: { title: 'Paramètres', subtitle: 'Consultez les informations et options de votre espace.' },
   aide: { title: 'Centre d’aide et support', subtitle: 'Retrouvez des réponses et contactez notre équipe.' },
 } as const;
@@ -36,13 +38,57 @@ export default function ProviderPage() {
   const { pathname } = useLocation();
   const view = (pathname.split('/').filter(Boolean).pop() || 'dashboard') as ProviderView;
   const currentView: ProviderView = view in viewCopy ? view : 'dashboard';
-  const { user, appointments, providerServices, categories, loading, updateAppointment, createService } = useApp();
+  const { user, appointments, providerServices, categories, loading, updateAppointment, createService, showToast } = useApp();
   const [updating, setUpdating] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [showServiceForm, setShowServiceForm] = useState(false);
   const [serviceForm, setServiceForm] = useState(emptyService);
   const [savingService, setSavingService] = useState(false);
   const [courseSearch, setCourseSearch] = useState('');
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [earnings, setEarnings] = useState<{ completedTotal: number; availableBalance: number } | null>(null);
+  const [withdrawalLoading, setWithdrawalLoading] = useState(true);
+  const [withdrawalReloadKey, setWithdrawalReloadKey] = useState(0);
+  const [showWithdrawalForm, setShowWithdrawalForm] = useState(false);
+  const [withdrawalAmount, setWithdrawalAmount] = useState('');
+  const [withdrawalPhone, setWithdrawalPhone] = useState(user?.phone ?? '');
+  const [savingWithdrawal, setSavingWithdrawal] = useState(false);
+  const userId = user?.id;
+  const userPhone = user?.phone;
+
+  useEffect(() => {
+    if (userId) setWithdrawalPhone(userPhone ?? '');
+  }, [userId, userPhone]);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    setWithdrawalLoading(true);
+    setError('');
+    let active = true;
+    const loadWithdrawals = async () => {
+      try {
+        const result = await apiRequest<{
+          requests: Array<Record<string, unknown>>;
+          completed_total: number | string;
+          available_balance: number | string;
+        }>('/withdrawals');
+        if (active) {
+          setWithdrawals(result.requests.map(mapWithdrawalRequest));
+          setEarnings({
+            completedTotal: Number(result.completed_total),
+            availableBalance: Number(result.available_balance),
+          });
+        }
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : 'Impossible de charger les demandes de retrait.');
+      } finally {
+        if (active) setWithdrawalLoading(false);
+      }
+    };
+    void loadWithdrawals();
+    return () => { active = false; };
+  }, [userId, withdrawalReloadKey]);
+
   if (!user) return null;
 
   const pendingJobs = appointments.filter((item) => item.status === 'pending');
@@ -50,10 +96,16 @@ export default function ProviderPage() {
   const completedJobs = appointments.filter((item) => item.status === 'completed');
   const historyJobs = appointments.filter((item) => ['completed', 'cancelled'].includes(item.status))
     .sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
-  const totalRevenue = completedJobs.reduce((sum, item) => sum + item.amount, 0);
+  const totalRevenue = earnings?.completedTotal ?? completedJobs.reduce((sum, item) => sum + item.amount, 0);
+  const availableBalance = earnings?.availableBalance ?? 0;
+  const reviewCount = Math.max(0, ...providerServices.map((service) => service.reviews));
   const now = new Date();
   const monthRevenue = completedJobs
     .filter((job) => job.date.slice(0, 7) === `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
+    .reduce((sum, job) => sum + job.amount, 0);
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayRevenue = completedJobs
+    .filter((job) => job.date === todayKey)
     .reduce((sum, job) => sum + job.amount, 0);
   const recentDailyRevenue = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - index));
@@ -100,15 +152,37 @@ export default function ProviderPage() {
     }
   };
 
+  const submitWithdrawal = async (event: FormEvent) => {
+    event.preventDefault();
+    setSavingWithdrawal(true);
+    setError('');
+    try {
+      const raw = await apiRequest<Record<string, unknown>>('/withdrawals', {
+        method: 'POST',
+        body: JSON.stringify({ amount: Number(withdrawalAmount), payout_phone: withdrawalPhone }),
+      });
+      setWithdrawals((current) => [mapWithdrawalRequest(raw), ...current]);
+      setEarnings((current) => current ? { ...current, availableBalance: Math.max(0, current.availableBalance - Number(withdrawalAmount)) } : current);
+      setWithdrawalAmount('');
+      setShowWithdrawalForm(false);
+      showToast('Votre demande a été envoyée à l’administration pour traitement.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'La demande de retrait a échoué.');
+    } finally {
+      setSavingWithdrawal(false);
+    }
+  };
+
   return (
     <div className={`dashboard-page provider-page provider-view-${currentView}`}>
       <section className={`provider-page-hero provider-page-hero-${currentView}`}>
         <div>
-          <span className="eyebrow">Espace livreur SYLAS</span>
-          <h1>{currentView === 'dashboard' ? `${pageCopy.title} ${user.name.split(' ')[0]} !` : pageCopy.title}</h1>
+          <span className="eyebrow">Espace livreur <BrandName /></span>
+          <h1>{currentView === 'dashboard' ? `${pageCopy.title} ${user.name} !` : pageCopy.title}</h1>
           <p>{pageCopy.subtitle}</p>
+          {currentView === 'dashboard' && <Link className="provider-hero-cta" to="/app/provider/courses"><span><Check size={17} /></span>Ensemble, allons plus loin !</Link>}
         </div>
-        <img src="/images/sylas-home-courier.png" alt="Livreur SYLAS prêt à effectuer une livraison" />
+        <img src="/images/sylas-home-courier.png" alt="Livreur Sylas prêt à effectuer une livraison" />
       </section>
 
       {error && <div className="auth-error" role="alert">{error}</div>}
@@ -116,22 +190,22 @@ export default function ProviderPage() {
       {currentView === 'dashboard' && (
         <>
           <div className="provider-metric-grid">
-            <Metric icon={Bike} label="Courses à traiter" value={pendingJobs.length} detail="Demandes en attente" to="/app/provider/courses" />
+            <Metric icon={Bike} label="Courses disponibles" value={pendingJobs.length} detail="Demandes à accepter" to="/app/provider/courses" />
             <Metric icon={PackageCheck} label="Livraisons en cours" value={activeJobs.length} detail="Courses acceptées" to="/app/provider/livraisons" />
-            <Metric icon={DollarSign} label="Prestations terminées" value={money(totalRevenue)} detail={`${completedJobs.length} course${completedJobs.length === 1 ? '' : 's'} clôturée${completedJobs.length === 1 ? '' : 's'}`} to="/app/provider/revenus" />
-            <Metric icon={Star} label="Note moyenne" value={averageRating.toFixed(1)} detail={`${providerServices.length} service${providerServices.length === 1 ? '' : 's'} publié${providerServices.length === 1 ? '' : 's'}`} />
+            <Metric icon={DollarSign} label="Mes revenus (aujourd’hui)" value={money(todayRevenue)} detail="Livraisons terminées aujourd’hui" to="/app/provider/revenus" />
+            <Metric icon={Star} label="Note de performance" value={reviewCount ? `${averageRating.toFixed(1)} / 5` : '—'} detail={reviewCount ? `${reviewCount} avis client${reviewCount === 1 ? '' : 's'}` : 'Aucun avis pour le moment'} />
           </div>
 
           <div className="provider-dashboard-grid">
             <section className="panel provider-list-panel">
               <PanelTitle icon={Bike} title="Courses disponibles" action="/app/provider/courses" actionLabel="Voir toutes les courses" />
-              {pendingJobs.length ? <div className="provider-job-stack">{pendingJobs.slice(0, 3).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} />)}</div> : <EmptyState title="Aucune nouvelle course" text="Les demandes qui vous sont attribuées apparaîtront ici." />}
+              {pendingJobs.length ? <div className="provider-job-stack">{pendingJobs.slice(0, 3).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} compact />)}</div> : <EmptyState title="Aucune nouvelle course" text="Les demandes qui vous sont attribuées apparaîtront ici." />}
             </section>
             <div className="provider-dashboard-side">
               <section className="panel provider-location-card">
-                <PanelTitle icon={MapPin} title="Ma zone de livraison" />
+                <PanelTitle icon={MapPin} title="Ma position" />
                 <div className="provider-location-map"><span><MapPin size={20} /></span><strong>{user.city || 'Ville non renseignée'}</strong></div>
-                <small>Ville indiquée dans les informations de votre compte</small>
+                <small>Ville indiquée dans les informations de votre compte · position GPS non activée</small>
               </section>
               <section className="panel provider-list-panel">
                 <PanelTitle icon={PackageCheck} title="Livraison en cours" action="/app/provider/livraisons" actionLabel="Voir mes livraisons" />
@@ -143,7 +217,7 @@ export default function ProviderPage() {
           <div className="provider-dashboard-grid">
             <section className="panel provider-list-panel">
               <PanelTitle icon={DollarSign} title="Mes gains du mois" action="/app/provider/revenus" actionLabel="Voir mes revenus" />
-              <div className="provider-revenue-summary"><strong>{money(monthRevenue)}</strong><span>Revenus du mois · {money(totalRevenue)} au total</span></div>
+              <div className="provider-revenue-summary"><strong>{money(monthRevenue)}</strong><span>Revenus du mois · {money(totalRevenue)} au total</span><Link className="button secondary small" to="/app/provider/revenus">Demander un retrait</Link></div>
               <div className="provider-revenue-bars" role="img" aria-label={`Revenus des sept derniers jours : ${money(recentRevenue)}`}>{recentDailyRevenue.map((day) => <i key={day.dateKey} style={{ height: `${Math.max(8, day.amount / maxDailyRevenue * 100)}%` }} title={`${day.dateKey} : ${money(day.amount)}`} />)}</div>
             </section>
             <section className="panel provider-list-panel">
@@ -186,21 +260,35 @@ export default function ProviderPage() {
         <div className="provider-metric-grid provider-revenue-metrics">
           <Metric icon={DollarSign} label="Revenus du mois" value={money(monthRevenue)} detail={`${money(recentRevenue)} ces 7 derniers jours`} />
           <Metric icon={PackageCheck} label="Courses terminées" value={completedJobs.length} detail={`${money(totalRevenue)} générés au total`} />
-          <Metric icon={Star} label="Note moyenne" value={averageRating.toFixed(1)} detail="Services publiés" />
-          <Metric icon={ShieldCheck} label="Solde disponible" value="—" detail="Retraits non disponibles" />
+          <Metric icon={Star} label="Note moyenne" value={reviewCount ? `${averageRating.toFixed(1)} / 5` : '—'} detail={reviewCount ? `${reviewCount} avis client${reviewCount === 1 ? '' : 's'}` : 'Aucun avis pour le moment'} />
+          <Metric icon={ShieldCheck} label="Solde disponible" value={withdrawalLoading ? '…' : money(availableBalance)} detail={withdrawalLoading ? 'Chargement du solde' : 'Prestations terminées'} />
         </div>
-        <section className="panel"><PanelTitle icon={Clock3} title="Prestations terminées" /><div className="provider-history-list">{completedJobs.length ? completedJobs.map((job) => <HistoryRow key={job.id} job={job} />) : <EmptyState title="Aucun revenu enregistré" text="La valeur des prestations terminées apparaîtra ici après confirmation de la livraison." />}</div><p className="provider-disclaimer">Les montants affichés correspondent à la valeur des courses terminées. Les versements et retraits ne sont pas gérés par cette version de la plateforme.</p></section>
+        <section className="panel provider-withdrawal-panel">
+          <PanelTitle icon={DollarSign} title="Retirer mon solde" />
+          <button className="button secondary small provider-withdrawal-refresh" onClick={() => setWithdrawalReloadKey((key) => key + 1)} disabled={withdrawalLoading}>Actualiser le solde</button>
+          <p className="provider-disclaimer">Envoyez une demande de retrait vers votre numéro Mobile Money. Le versement est vérifié et effectué manuellement par l’administration ; aucun transfert automatique n’est connecté.</p>
+          <div className="provider-withdrawal-summary"><span>Montant disponible pour une demande</span><strong>{money(availableBalance)}</strong></div>
+          {availableBalance > 0 && <button className="button primary small" onClick={() => setShowWithdrawalForm((value) => !value)}>{showWithdrawalForm ? 'Fermer' : 'Demander un retrait'}</button>}
+          {showWithdrawalForm && <form className="provider-withdrawal-form" onSubmit={(event) => void submitWithdrawal(event)}>
+            <label>Montant à retirer (FCFA)<input required type="number" min="1" step="1" max={availableBalance} value={withdrawalAmount} onChange={(event) => setWithdrawalAmount(event.target.value)} /></label>
+            <label>Numéro Mobile Money<input required type="tel" maxLength={16} pattern="\+[1-9][0-9]{7,14}" title="Saisissez un numéro au format international, par exemple +2290123456789." placeholder="+2290123456789" value={withdrawalPhone} onChange={(event) => setWithdrawalPhone(event.target.value)} /></label>
+            <button className="button primary" type="submit" disabled={savingWithdrawal || Number(withdrawalAmount) > availableBalance}>{savingWithdrawal ? 'Envoi…' : 'Envoyer la demande'}</button>
+          </form>}
+          <h3 className="provider-withdrawal-heading">Mes demandes</h3>
+          {withdrawalLoading ? <p className="provider-panel-intro">Chargement des demandes…</p> : withdrawals.length ? <div className="provider-withdrawal-list">{withdrawals.map((item) => <article key={item.id}><div><strong>{money(item.amount)}</strong><small>{prettyDate(item.createdAt.slice(0, 10))} · {item.payoutPhone}</small>{item.adminNote && <small>Note : {item.adminNote}</small>}</div><span className={`provider-withdrawal-status ${item.status}`}>{item.status === 'pending' ? 'En attente' : item.status === 'paid' ? 'Versé' : 'Refusé'}</span></article>)}</div> : <EmptyState title="Aucune demande de retrait" text="Vos demandes de versement apparaîtront ici." />}
+        </section>
+        <section className="panel"><PanelTitle icon={Clock3} title="Prestations terminées" /><div className="provider-history-list">{completedJobs.length ? completedJobs.map((job) => <HistoryRow key={job.id} job={job} />) : <EmptyState title="Aucun revenu enregistré" text="La valeur des prestations terminées apparaîtra ici après confirmation de la livraison." />}</div><p className="provider-disclaimer">Les montants affichés sont les prix des courses terminées et ne constituent pas une preuve d’encaissement par la plateforme.</p></section>
       </section>}
 
       {currentView === 'historique' && <section className="panel provider-standalone-panel"><PanelTitle icon={Clock3} title="Historique de mes courses" /><div className="provider-history-list">{historyJobs.length ? historyJobs.map((job) => <HistoryRow key={job.id} job={job} />) : <EmptyState title="Aucune course terminée" text="Votre historique se remplira au fil des livraisons." />}</div></section>}
 
       {currentView === 'profil' && <div className="provider-profile-grid">
-        <section className="panel"><PanelTitle icon={UserRound} title="Informations personnelles" /><div className="provider-profile-card"><span className="provider-profile-avatar">{user.avatar}</span><div><h2>{user.name}</h2><p><span>E-mail</span><strong>{user.email}</strong></p><p><span>Ville</span><strong>{user.city || 'Non renseignée'}</strong></p><p><span>Compte</span><strong className="provider-verified"><ShieldCheck size={16} /> Livreur SYLAS</strong></p></div></div><p className="provider-disclaimer">Les coordonnées enregistrées dans le compte sont affichées ici. La modification du profil n’est pas encore disponible.</p></section>
+        <section className="panel"><PanelTitle icon={UserRound} title="Informations personnelles" /><div className="provider-profile-card"><span className="provider-profile-avatar">{user.avatar}</span><div><h2>{user.name}</h2><p><span>E-mail</span><strong>{user.email}</strong></p><p><span>Ville</span><strong>{user.city || 'Non renseignée'}</strong></p><p><span>Compte</span><strong className="provider-verified"><ShieldCheck size={16} /> Livreur <BrandName /></strong></p></div></div><p className="provider-disclaimer">Les coordonnées enregistrées dans le compte sont affichées ici. La modification du profil n’est pas encore disponible.</p></section>
         <section className="panel"><PanelTitle icon={BadgeCheck} title="Mes services publiés" /><div className="provider-service-list">{providerServices.map((service) => <div key={service.id}><span className="service-mini-image"><img src={service.image} alt="" /></span><div><strong>{service.title}</strong><small>{service.categoryName} · {service.city} · {service.duration}</small></div><span className="status-badge confirmed">Actif</span><strong>{money(service.price)}</strong></div>)}{providerServices.length === 0 && <EmptyState title="Aucun service publié" text="Les services de votre compte apparaîtront dans cette section." />}</div></section>
       </div>}
 
       {currentView === 'parametres' && <div className="provider-profile-grid">
-        <section className="panel"><PanelTitle icon={UserRound} title="Informations du compte" /><SettingsRow label="Nom et prénom" value={user.name} /><SettingsRow label="Adresse e-mail" value={user.email} /><SettingsRow label="Ville de résidence" value={user.city || 'Non renseignée'} /><SettingsRow label="Langue" value="Français" /><SettingsRow label="Rôle" value="Livreur SYLAS" /></section>
+        <section className="panel"><PanelTitle icon={UserRound} title="Informations du compte" /><SettingsRow label="Nom et prénom" value={user.name} /><SettingsRow label="Adresse e-mail" value={user.email} /><SettingsRow label="Ville de résidence" value={user.city || 'Non renseignée'} /><SettingsRow label="Langue" value="Français" /><SettingsRow label="Rôle" value={<>Livreur <BrandName /></>} /></section>
         <section className="panel"><PanelTitle icon={Settings} title="Sécurité et préférences" /><div className="provider-settings-note"><ShieldCheck size={25} /><div><strong>Compte sécurisé</strong><p>Connectez-vous avec votre adresse e-mail et votre mot de passe. Les préférences avancées et la modification du mot de passe ne sont pas disponibles dans cette version.</p></div></div><Link className="button secondary provider-settings-link" to="/app/provider/aide">Contacter l’assistance <ArrowRight size={17} /></Link></section>
       </div>}
 
@@ -211,7 +299,7 @@ export default function ProviderPage() {
           <details><summary>Où consulter la valeur de mes prestations ?</summary><p>La page « Mes revenus » additionne les montants des courses confirmées comme terminées. Les retraits ne sont pas gérés ici.</p></details>
           <details><summary>Comment mettre à jour mon profil ?</summary><p>Les informations affichées viennent du compte actuellement enregistré. Contactez l’assistance pour toute correction.</p></details>
         </div></section>
-        <section className="panel provider-contact-panel"><PanelTitle icon={LifeBuoy} title="Nous contacter" /><p>Notre équipe peut vous aider pour votre compte ou une course.</p><a href="tel:+2290167891010">+229 01 67 89 10 10</a><a href="mailto:contact@sylas.bj?subject=Assistance%20livreur%20SYLAS">contact@sylas.bj</a><Link className="button primary" to="/contact">Ouvrir la page contact <ArrowRight size={17} /></Link></section>
+        <section className="panel provider-contact-panel"><PanelTitle icon={LifeBuoy} title="Nous contacter" /><p>Notre équipe peut vous aider pour votre compte ou une course.</p><a href="tel:+2290167891010">+229 01 67 89 10 10</a><a href="mailto:Sylas08@outlook.fr?subject=Assistance%20livreur%20Sylas">Sylas08@outlook.fr</a><Link className="button primary" to="/contact">Ouvrir la page contact <ArrowRight size={17} /></Link></section>
       </div>}
     </div>
   );
@@ -247,6 +335,6 @@ function HistoryRow({ job }: { job: Appointment }) {
   return <article className="provider-history-row"><span className="provider-history-icon">{job.status === 'completed' ? <Check size={19} /> : <X size={19} />}</span><div><strong>{job.serviceTitle}</strong><small>{job.customer} · {job.address}</small><small>{prettyDate(job.date)} · {job.time}</small></div><strong>{money(job.amount)}</strong><StatusBadge status={job.status} /></article>;
 }
 
-function SettingsRow({ label, value }: { label: string; value: string }) {
+function SettingsRow({ label, value }: { label: string; value: ReactNode }) {
   return <div className="provider-settings-row"><span>{label}</span><strong>{value}</strong></div>;
 }

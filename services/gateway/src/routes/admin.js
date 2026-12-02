@@ -12,6 +12,26 @@ router.get('/analytics', async (_req, res, next) => {
   catch (error) { next(error); }
 });
 
+router.get('/users', async (_req, res, next) => {
+  try {
+    const { data } = await dataService.get('/admin/users/');
+    return res.json(data);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch('/users/:id/status', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const body = z.object({ is_active: z.boolean() }).parse(req.body);
+    const { data } = await dataService.patch(`/admin/users/${id}/status/`, body);
+    return res.json(data);
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.post('/appointments', async (req, res, next) => {
   try {
     const body = z.object({
@@ -36,7 +56,7 @@ router.post('/appointments', async (req, res, next) => {
       return next(error);
     }
 
-    if (customer.role !== 'customer' || !customer.is_active) {
+    if (!['customer', 'enterprise'].includes(customer.role) || !customer.is_active) {
       return res.status(422).json({ message: 'Cette adresse ne correspond pas à un compte client actif.' });
     }
 
@@ -60,13 +80,13 @@ router.post('/appointments', async (req, res, next) => {
     await Promise.all([
       sendEmail({
         to: data.customer_email,
-        subject: 'New SYLAS delivery request',
-        text: `An administrator created a delivery request for ${data.service_title}.`,
+        subject: 'Nouvelle demande de livraison Sylas',
+        text: `Un administrateur a créé une demande de livraison pour ${data.service_title}.`,
       }),
       sendEmail({
         to: data.provider_email,
-        subject: 'New SYLAS delivery request',
-        text: `A delivery request for ${data.service_title} is waiting in your provider workspace.`,
+        subject: 'Nouvelle demande de livraison Sylas',
+        text: `Une demande de livraison pour ${data.service_title} vous attend dans votre espace livreur.`,
       }),
     ]);
 

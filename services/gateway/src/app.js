@@ -10,6 +10,9 @@ import authRoutes from './routes/auth.js';
 import serviceRoutes from './routes/services.js';
 import appointmentRoutes from './routes/appointments.js';
 import adminRoutes from './routes/admin.js';
+import enterpriseRoutes from './routes/enterprise.js';
+import withdrawalRoutes from './routes/withdrawals.js';
+import contactRoutes from './routes/contact.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +39,9 @@ app.use('/api/auth', authRoutes);
 app.use('/api/services', serviceRoutes);
 app.use('/api/appointments', appointmentRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/enterprise', enterpriseRoutes);
+app.use('/api/withdrawals', withdrawalRoutes);
+app.use('/api/contact', contactRoutes);
 
 const publicDir = path.resolve(dirname, '../public');
 app.use(express.static(publicDir));

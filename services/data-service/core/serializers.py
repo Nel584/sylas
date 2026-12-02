@@ -1,7 +1,9 @@
 from datetime import date
+from decimal import Decimal
 from django.db import IntegrityError
 from rest_framework import serializers
-from .models import Appointment, Category, Notification, ProviderProfile, Service, User
+import re
+from .models import Appointment, Category, EnterpriseProfile, Notification, ProviderProfile, Service, User, WithdrawalRequest
 
 
 class ProviderProfileSerializer(serializers.ModelSerializer):
@@ -10,15 +12,49 @@ class ProviderProfileSerializer(serializers.ModelSerializer):
         fields = ['business_name', 'bio', 'verified', 'rating', 'review_count', 'service_radius_km']
         read_only_fields = ['verified', 'rating', 'review_count']
 
+class EnterpriseProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = EnterpriseProfile
+        exclude = ['user', 'created_at', 'updated_at']
+        read_only_fields = ['verified']
+
+class WithdrawalRequestSerializer(serializers.ModelSerializer):
+    provider_name = serializers.CharField(source='provider.name', read_only=True)
+    provider_email = serializers.EmailField(source='provider.email', read_only=True)
+
+    class Meta:
+        model = WithdrawalRequest
+        fields = ['id', 'provider', 'provider_name', 'provider_email', 'amount', 'payout_phone', 'status', 'admin_note', 'created_at', 'processed_at']
+        read_only_fields = ['id', 'provider', 'provider_name', 'provider_email', 'amount', 'payout_phone', 'status', 'admin_note', 'created_at', 'processed_at']
+
+
+class WithdrawalRequestCreateInput(serializers.Serializer):
+    provider_id = serializers.PrimaryKeyRelatedField(queryset=User.objects.filter(role='provider', is_active=True))
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('1'))
+    payout_phone = serializers.RegexField(r'^\+[1-9]\d{7,14}$')
+
+    def validate_amount(self, value):
+        if value != value.to_integral_value():
+            raise serializers.ValidationError('Le montant doit être un nombre entier de FCFA.')
+        return value
+
+
+class WithdrawalRequestReviewInput(serializers.Serializer):
+    status = serializers.ChoiceField(choices=['paid', 'rejected'])
+    admin_note = serializers.CharField(max_length=500, allow_blank=True, required=False, default='')
+
+class AdminUserStatusInput(serializers.Serializer):
+    is_active = serializers.BooleanField()
+
 
 class UserSerializer(serializers.ModelSerializer):
     provider_profile = ProviderProfileSerializer(read_only=True)
 
     class Meta:
         model = User
-        fields = ['id', 'name', 'email', 'password_hash', 'role', 'city', 'is_active', 'created_at', 'provider_profile']
+        fields = ['id', 'name', 'email', 'phone', 'password_hash', 'role', 'city', 'is_active', 'created_at', 'provider_profile']
         extra_kwargs = {'password_hash': {'write_only': True}}
-        read_only_fields = ['created_at']
+        read_only_fields = ['created_at', 'token_version']
 
     def validate_email(self, value):
         normalized = value.strip().lower()
@@ -29,12 +65,35 @@ class UserSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('An account with this email already exists.')
         return normalized
 
+    def validate_phone(self, value):
+        if not value:
+            return None
+        normalized = re.sub(r'[\s()-]', '', value)
+        if not re.fullmatch(r'\+[1-9]\d{7,14}', normalized):
+            raise serializers.ValidationError('Enter a phone number in international format, such as +2290123456789.')
+        queryset = User.objects.filter(phone=normalized)
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError('An account with this phone number already exists.')
+        return normalized
+
     def create(self, validated_data):
         user = super().create(validated_data)
         if user.role == 'provider':
             ProviderProfile.objects.get_or_create(
                 user=user,
                 defaults={'business_name': user.name, 'bio': 'New HomeServe service provider.'},
+            )
+        elif user.role == 'enterprise':
+            EnterpriseProfile.objects.get_or_create(
+                user=user,
+                defaults={
+                    'business_name': user.name,
+                    'phone': user.phone or '',
+                    'email': user.email,
+                    'address': user.city,
+                },
             )
         return user
 
@@ -100,7 +159,7 @@ class AppointmentSerializer(serializers.ModelSerializer):
     provider_email = serializers.EmailField(source='provider.email', read_only=True)
     provider_name = serializers.SerializerMethodField()
     service_id = serializers.PrimaryKeyRelatedField(source='service', queryset=Service.objects.filter(is_active=True))
-    customer_id = serializers.PrimaryKeyRelatedField(source='customer', queryset=User.objects.filter(role='customer', is_active=True))
+    customer_id = serializers.PrimaryKeyRelatedField(source='customer', queryset=User.objects.filter(role__in=['customer', 'enterprise'], is_active=True))
     provider_id = serializers.PrimaryKeyRelatedField(source='provider', queryset=User.objects.filter(role='provider', is_active=True))
 
     class Meta:
@@ -127,8 +186,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
 
         if not service or not customer or not provider:
             return attrs
-        if customer.role != 'customer' or not customer.is_active:
-            raise serializers.ValidationError('Appointment customer must be an active customer account.')
+        if customer.role not in ('customer', 'enterprise') or not customer.is_active:
+            raise serializers.ValidationError('Appointment customer must have an active customer or enterprise account.')
         if provider.role != 'provider' or not provider.is_active:
             raise serializers.ValidationError('Appointment provider must be an active provider account.')
         if service.provider_id != provider.id:

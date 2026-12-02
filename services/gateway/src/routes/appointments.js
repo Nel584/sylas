@@ -8,9 +8,9 @@ import { sendEmail } from '../services/email.js';
 const router = Router();
 const unwrap = (data) => data?.results ?? data;
 
-const nowInKarachi = () => {
+const nowInBenin = () => {
   const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Karachi',
+    timeZone: 'Africa/Porto-Novo',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -25,7 +25,7 @@ router.use(authenticate);
 
 const ownsAppointment = (user, appointment) => {
   if (user.role === 'admin') return true;
-  if (user.role === 'customer') return appointment.customer_id === user.sub;
+  if (user.role === 'customer' || user.role === 'enterprise') return appointment.customer_id === user.sub;
   if (user.role === 'provider') return appointment.provider_id === user.sub;
   return false;
 };
@@ -34,7 +34,7 @@ router.get('/', async (req, res, next) => {
   try {
     const params = req.user.role === 'admin'
       ? req.query
-      : { ...req.query, [req.user.role]: req.user.sub };
+      : { ...req.query, [req.user.role === 'provider' ? 'provider' : 'customer']: req.user.sub };
     const { data } = await dataService.get('/appointments/', { params });
     return res.json(unwrap(data));
   } catch (error) {
@@ -45,7 +45,7 @@ router.get('/', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const { data } = await dataService.get(`/appointments/${req.params.id}/`);
-    if (!ownsAppointment(req.user, data)) return res.status(403).json({ message: 'You cannot access this appointment' });
+    if (!ownsAppointment(req.user, data))     return res.status(403).json({ message: 'Vous ne pouvez pas accéder à cette livraison.' });
     return res.json(data);
   } catch (error) {
     return next(error);
@@ -54,7 +54,7 @@ router.get('/:id', async (req, res, next) => {
 
 router.post('/', async (req, res, next) => {
   try {
-    if (req.user.role !== 'customer') return res.status(403).json({ message: 'Only customers can create bookings' });
+    if (req.user.role !== 'customer' && req.user.role !== 'enterprise') return res.status(403).json({ message: 'Seuls les particuliers et les entreprises peuvent créer une demande de livraison.' });
 
     const body = z.object({
       service_id: z.string().uuid(),
@@ -65,7 +65,7 @@ router.post('/', async (req, res, next) => {
     }).parse(req.body);
 
     const { data: service } = await dataService.get(`/services/${body.service_id}/`);
-    if (!service.is_active) return res.status(409).json({ message: 'This service is not currently bookable' });
+    if (!service.is_active) return res.status(409).json({ message: 'Ce service n’est pas disponible pour le moment.' });
 
     const { data } = await dataService.post('/appointments/', {
       ...body,
@@ -76,8 +76,8 @@ router.post('/', async (req, res, next) => {
     req.app.get('io').to(`user:${service.provider}`).emit('notification', { type: 'booking_created', appointment: data });
     await sendEmail({
       to: data.provider_email,
-      subject: 'New HomeServe booking request',
-      text: `A new booking request for ${data.service_title} is waiting in your provider workspace.`,
+      subject: 'Nouvelle demande de livraison Sylas',
+      text: `Une nouvelle demande pour le service ${data.service_title} vous attend dans votre espace livreur.`,
     });
     return res.status(201).json(data);
   } catch (error) {
@@ -93,15 +93,15 @@ router.patch('/:id/status', async (req, res, next) => {
     const status = z.enum(['confirmed', 'in_progress', 'completion_requested', 'completed', 'cancelled']).parse(req.body.status);
     const { data: current } = await dataService.get(`/appointments/${req.params.id}/`);
 
-    if (!ownsAppointment(req.user, current)) return res.status(403).json({ message: 'You cannot update this appointment' });
+    if (!ownsAppointment(req.user, current)) return res.status(403).json({ message: 'Vous ne pouvez pas modifier cette livraison.' });
     if (!canTransition(current.status, status)) {
-      return res.status(409).json({ message: `Cannot move appointment from ${current.status} to ${status}` });
+      return res.status(409).json({ message: `Cette livraison ne peut pas passer de « ${current.status} » à « ${status} ».` });
     }
     if (!canRoleTransition(req.user.role, current.status, status)) {
-      return res.status(403).json({ message: `${req.user.role}s cannot perform this status change` });
+      return res.status(403).json({ message: 'Votre rôle ne permet pas cette modification de statut.' });
     }
-    if (status === 'in_progress' && `${current.date}T${String(current.time).slice(0, 5)}` > nowInKarachi()) {
-      return res.status(409).json({ message: 'A provider cannot start work before the scheduled appointment time' });
+    if (status === 'in_progress' && `${current.date}T${String(current.time).slice(0, 5)}` > nowInBenin()) {
+      return res.status(409).json({ message: 'Vous ne pouvez pas démarrer la livraison avant l’heure prévue.' });
     }
 
     const { data } = await dataService.patch(`/appointments/${req.params.id}/`, { status });
@@ -110,30 +110,37 @@ router.patch('/:id/status', async (req, res, next) => {
     io.to(`user:${current.customer_id}`).emit('notification', notification);
     io.to(`user:${current.provider_id}`).emit('notification', notification);
 
-    const statusLabel = status.replaceAll('_', ' ');
-    if (req.user.role === 'customer') {
+    const statusLabels = {
+      confirmed: 'confirmée',
+      in_progress: 'en cours',
+      completion_requested: 'en attente de confirmation',
+      completed: 'terminée',
+      cancelled: 'annulée',
+    };
+    const statusLabel = statusLabels[status];
+    if (req.user.role === 'customer' || req.user.role === 'enterprise') {
       await sendEmail({
         to: current.provider_email,
-        subject: `Customer updated a HomeServe booking`,
-        text: `${current.customer_name} changed ${current.service_title} to ${statusLabel}.`,
+        subject: 'Mise à jour d’une livraison Sylas',
+        text: `${current.customer_name} a modifié la livraison ${current.service_title} : ${statusLabel}.`,
       });
     } else if (req.user.role === 'provider') {
       await sendEmail({
         to: current.customer_email,
-        subject: `HomeServe booking ${statusLabel}`,
-        text: `Your appointment for ${current.service_title} is now ${statusLabel}.`,
+        subject: `Livraison Sylas ${statusLabel}`,
+        text: `Le statut de votre livraison ${current.service_title} est maintenant : ${statusLabel}.`,
       });
     } else {
       await Promise.all([
         sendEmail({
           to: current.customer_email,
-          subject: `HomeServe booking ${statusLabel}`,
-          text: `HomeServe operations changed your appointment for ${current.service_title} to ${statusLabel}.`,
+          subject: `Livraison Sylas ${statusLabel}`,
+          text: `L’administration Sylas a modifié le statut de votre livraison ${current.service_title} : ${statusLabel}.`,
         }),
         sendEmail({
           to: current.provider_email,
-          subject: `HomeServe booking ${statusLabel}`,
-          text: `HomeServe operations changed ${current.service_title} for ${current.customer_name} to ${statusLabel}.`,
+          subject: `Livraison Sylas ${statusLabel}`,
+          text: `L’administration Sylas a modifié le statut de la livraison ${current.service_title} de ${current.customer_name} : ${statusLabel}.`,
         }),
       ]);
     }
