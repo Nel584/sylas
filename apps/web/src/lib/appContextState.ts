@@ -9,12 +9,16 @@ interface BookingInput {
   notes?: string;
 }
 
-interface AuthInput {
+interface LoginInput {
   email: string;
   password: string;
-  name?: string;
-  role?: 'customer' | 'provider';
-  city?: string;
+}
+
+interface RegisterInput extends LoginInput {
+  name: string;
+  phone?: string;
+  role: 'customer' | 'provider' | 'enterprise';
+  city: string;
 }
 
 interface ServiceInput {
@@ -50,9 +54,9 @@ export interface AppContextValue {
   analytics: Analytics | null;
   selectedService: Service | null;
   toast: string | null;
-  login: (input: AuthInput) => Promise<User>;
-  register: (input: Required<AuthInput>) => Promise<User>;
-  loginDemo: (role: Role) => Promise<User>;
+  login: (input: LoginInput) => Promise<User>;
+  register: (input: RegisterInput) => Promise<User>;
+  loginDemo: (role: Exclude<Role, 'enterprise'>) => Promise<User>;
   logout: () => void;
   refreshData: () => Promise<void>;
   openBooking: (service: Service) => void;

@@ -1,8 +1,10 @@
+import hashlib
 from datetime import date, time, timedelta
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Appointment, Category, ProviderProfile, Service, User
+from .models import Appointment, Category, EnterpriseProfile, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
 
 
 class AppointmentRulesTests(TestCase):
@@ -33,6 +35,24 @@ class AppointmentRulesTests(TestCase):
         }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
         self.assertEqual(response.status_code, 400)
 
+    def test_enterprise_account_can_book_a_service(self):
+        enterprise = User.objects.create(
+            name='Enterprise',
+            email='enterprise@example.com',
+            password_hash='x',
+            role='enterprise',
+            city='Karachi',
+        )
+        response = APIClient().post('/internal/appointments/', {
+            'service_id': str(self.service.id),
+            'customer_id': str(enterprise.id),
+            'provider_id': str(self.provider.id),
+            'date': str(date.today() + timedelta(days=3)),
+            'time': '10:00',
+            'address': 'Enterprise office address',
+        }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+        self.assertEqual(response.status_code, 201)
+
 
 class RegistrationRulesTests(TestCase):
     def test_provider_registration_creates_profile(self):
@@ -60,6 +80,351 @@ class RegistrationRulesTests(TestCase):
             'city': 'Karachi',
         }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
         self.assertEqual(response.status_code, 400)
+
+    def test_enterprise_registration_saves_optional_phone(self):
+        client = APIClient()
+        response = client.post('/internal/users/', {
+            'name': 'Sylas Enterprise',
+            'email': 'business@example.com',
+            'phone': '+2290123456789',
+            'password_hash': 'hashed-password',
+            'role': 'enterprise',
+            'city': 'Cotonou',
+            'is_active': True,
+        }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(email='business@example.com')
+        self.assertEqual(user.phone, '+2290123456789')
+        self.assertEqual(user.role, 'enterprise')
+        self.assertTrue(EnterpriseProfile.objects.filter(user=user, business_name=user.name).exists())
+
+    def test_phone_number_must_be_unique(self):
+        User.objects.create(name='Existing', email='existing@example.com', phone='+2290123456789', password_hash='x', city='Cotonou')
+        client = APIClient()
+        response = client.post('/internal/users/', {
+            'name': 'Duplicate',
+            'email': 'duplicate@example.com',
+            'phone': '+2290123456789',
+            'password_hash': 'x',
+            'role': 'customer',
+            'city': 'Cotonou',
+        }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+        self.assertEqual(response.status_code, 400)
+
+
+class PasswordResetFlowTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.internal_key = 'development-internal-key-change-me'
+        self.user = User.objects.create(
+            name='Customer',
+            email='customer@example.com',
+            password_hash='old-hash',
+            role='customer',
+            city='Cotonou',
+        )
+
+    def create_challenge(self, **overrides):
+        values = {
+            'user': self.user,
+            'code_hash': hashlib.sha256(b'123456').hexdigest(),
+            'expires_at': timezone.now() + timedelta(minutes=5),
+        }
+        values.update(overrides)
+        return PasswordResetChallenge.objects.create(**values)
+
+    def post_internal(self, path, body):
+        return self.client.post(
+            path,
+            body,
+            format='json',
+            HTTP_X_INTERNAL_KEY=self.internal_key,
+        )
+
+    def test_valid_code_allows_one_password_reset(self):
+        challenge = self.create_challenge()
+        token_hash = 'b' * 64
+        verify = self.post_internal(f'/internal/password-resets/{challenge.id}/verify/', {
+            'code_hash': hashlib.sha256(b'123456').hexdigest(),
+            'reset_token_hash': token_hash,
+            'reset_expires_at': (timezone.now() + timedelta(minutes=10)).isoformat(),
+        })
+        self.assertEqual(verify.status_code, 200)
+
+        complete = self.post_internal(f'/internal/password-resets/{challenge.id}/complete/', {
+            'token_hash': token_hash,
+            'password_hash': 'c' * 60,
+        })
+        self.assertEqual(complete.status_code, 204)
+        self.user.refresh_from_db()
+        challenge.refresh_from_db()
+        self.assertEqual(self.user.password_hash, 'c' * 60)
+        self.assertEqual(self.user.token_version, 1)
+        self.assertIsNotNone(challenge.used_at)
+
+        replay = self.post_internal(f'/internal/password-resets/{challenge.id}/complete/', {
+            'token_hash': token_hash,
+            'password_hash': 'd' * 60,
+        })
+        self.assertEqual(replay.status_code, 400)
+
+    def test_wrong_code_increments_attempt_count(self):
+        challenge = self.create_challenge()
+        response = self.post_internal(f'/internal/password-resets/{challenge.id}/verify/', {
+            'code_hash': 'a' * 64,
+            'reset_token_hash': 'b' * 64,
+            'reset_expires_at': (timezone.now() + timedelta(minutes=10)).isoformat(),
+        })
+        challenge.refresh_from_db()
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(challenge.attempts, 1)
+
+    def test_code_is_rejected_after_five_wrong_attempts(self):
+        challenge = self.create_challenge()
+        wrong_code = {
+            'code_hash': 'a' * 64,
+            'reset_token_hash': 'b' * 64,
+            'reset_expires_at': (timezone.now() + timedelta(minutes=10)).isoformat(),
+        }
+        for _ in range(5):
+            self.assertEqual(
+                self.post_internal(f'/internal/password-resets/{challenge.id}/verify/', wrong_code).status_code,
+                400,
+            )
+        challenge.refresh_from_db()
+        self.assertEqual(challenge.attempts, 5)
+        correct_code = {
+            **wrong_code,
+            'code_hash': hashlib.sha256(b'123456').hexdigest(),
+        }
+        self.assertEqual(
+            self.post_internal(f'/internal/password-resets/{challenge.id}/verify/', correct_code).status_code,
+            400,
+        )
+
+    def test_expired_code_cannot_be_verified(self):
+        challenge = self.create_challenge(expires_at=timezone.now() - timedelta(seconds=1))
+        response = self.post_internal(f'/internal/password-resets/{challenge.id}/verify/', {
+            'code_hash': hashlib.sha256(b'123456').hexdigest(),
+            'reset_token_hash': 'b' * 64,
+            'reset_expires_at': (timezone.now() + timedelta(minutes=10)).isoformat(),
+        })
+        self.assertEqual(response.status_code, 400)
+
+    def test_reset_request_for_unknown_email_does_not_create_challenge(self):
+        response = self.post_internal('/internal/password-resets/', {
+            'email': 'unknown@example.com',
+            'code_hash': 'a' * 64,
+            'expires_at': (timezone.now() + timedelta(minutes=5)).isoformat(),
+        })
+        self.assertEqual(response.status_code, 202)
+        self.assertIsNone(response.json()['id'])
+        self.assertEqual(PasswordResetChallenge.objects.count(), 0)
+
+class EnterpriseProfileTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create(
+            name='Pharmacie Eden',
+            email='eden@example.com',
+            password_hash='x',
+            role='enterprise',
+            city='Cotonou',
+        )
+        self.path = f'/internal/enterprise-profiles/{self.user.id}/'
+
+    def request(self, method, path, data=None):
+        return getattr(self.client, method)(
+            path,
+            data,
+            format='json',
+            HTTP_X_INTERNAL_KEY='development-internal-key-change-me',
+        )
+
+    def test_profile_is_created_from_the_authenticated_business_account(self):
+        response = self.request('get', self.path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['business_name'], 'Pharmacie Eden')
+        self.assertEqual(response.json()['email'], 'eden@example.com')
+
+    def test_enterprise_can_save_its_business_details(self):
+        self.request('get', self.path)
+        response = self.request('patch', self.path, {
+            'sector': 'Pharmacie',
+            'rccm': 'RCCM-12345-BN',
+            'description': 'Pharmacie et produits de santé.',
+            'business_days': 'Lundi - Samedi',
+            'opens_at': '07:00',
+            'closes_at': '20:00',
+        })
+        self.assertEqual(response.status_code, 200)
+        profile = EnterpriseProfile.objects.get(user=self.user)
+        self.assertEqual(profile.sector, 'Pharmacie')
+        self.assertEqual(profile.rccm, 'RCCM-12345-BN')
+        self.assertEqual(str(profile.opens_at), '07:00:00')
+
+    def test_non_enterprise_account_cannot_open_an_enterprise_profile(self):
+        customer = User.objects.create(
+            name='Customer',
+            email='customer-profile@example.com',
+            password_hash='x',
+            role='customer',
+            city='Cotonou',
+        )
+        response = self.request('get', f'/internal/enterprise-profiles/{customer.id}/')
+        self.assertEqual(response.status_code, 404)
+
+
+class AdminAccountManagementTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.internal_key = 'development-internal-key-change-me'
+        self.provider = User.objects.create(
+            name='Provider',
+            email='provider-admin@example.com',
+            password_hash='x',
+            role='provider',
+            city='Cotonou',
+        )
+        self.customer = User.objects.create(
+            name='Customer',
+            email='customer-admin@example.com',
+            password_hash='x',
+            role='customer',
+            city='Cotonou',
+        )
+        self.admin = User.objects.create(
+            name='Admin',
+            email='admin@example.com',
+            password_hash='x',
+            role='admin',
+            city='Cotonou',
+        )
+
+    def request(self, method, path, data=None):
+        return getattr(self.client, method)(
+            path,
+            data,
+            format='json',
+            HTTP_X_INTERNAL_KEY=self.internal_key,
+        )
+
+    def test_account_listing_excludes_admins_and_password_hashes(self):
+        response = self.request('get', '/internal/admin/users/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({row['id'] for row in response.json()}, {str(self.provider.id), str(self.customer.id)})
+        self.assertNotIn('password_hash', response.json()[0])
+
+    def test_disabling_an_account_invalidates_its_sessions(self):
+        response = self.request('patch', f'/internal/admin/users/{self.provider.id}/status/', {'is_active': False})
+        self.assertEqual(response.status_code, 200)
+        self.provider.refresh_from_db()
+        self.assertFalse(self.provider.is_active)
+        self.assertEqual(self.provider.token_version, 1)
+
+    def test_administrator_accounts_cannot_be_disabled_from_account_management(self):
+        response = self.request('patch', f'/internal/admin/users/{self.admin.id}/status/', {'is_active': False})
+        self.assertEqual(response.status_code, 403)
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_active)
+
+    def test_disabling_a_provider_hides_their_services(self):
+        category = Category.objects.create(id='admin-account-test', name='Test')
+        Service.objects.create(
+            provider=self.provider,
+            category=category,
+            title='Provider service',
+            description='Service used to verify disabled providers are hidden.',
+            city='Cotonou',
+            price=1000,
+        )
+        self.request('patch', f'/internal/admin/users/{self.provider.id}/status/', {'is_active': False})
+        response = self.request('get', '/internal/services/', {'is_active': 'true'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['count'], 0)
+
+
+class WithdrawalRequestTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.internal_key = 'development-internal-key-change-me'
+        self.provider = User.objects.create(
+            name='Provider',
+            email='provider-withdrawal@example.com',
+            password_hash='x',
+            role='provider',
+            city='Cotonou',
+        )
+        self.customer = User.objects.create(
+            name='Customer',
+            email='customer-withdrawal@example.com',
+            password_hash='x',
+            role='customer',
+            city='Cotonou',
+        )
+        category = Category.objects.create(id='withdrawal-test', name='Test')
+        service = Service.objects.create(
+            provider=self.provider,
+            category=category,
+            title='Completed service',
+            description='Service used to test a withdrawal request.',
+            city='Cotonou',
+            price=5000,
+        )
+        Appointment.objects.create(
+            service=service,
+            customer=self.customer,
+            provider=self.provider,
+            date=date.today(),
+            time=time(10, 0),
+            address='Customer address for completed service',
+            amount=5000,
+            status='completed',
+        )
+
+    def request(self, method, path, data=None):
+        return getattr(self.client, method)(
+            path,
+            data,
+            format='json',
+            HTTP_X_INTERNAL_KEY=self.internal_key,
+        )
+
+    def create_withdrawal(self, amount):
+        return self.request('post', '/internal/withdrawals/', {
+            'provider_id': str(self.provider.id),
+            'amount': amount,
+            'payout_phone': '+2290123456789',
+        })
+
+    def test_withdrawal_requests_cannot_exceed_unreserved_completed_amounts(self):
+        response = self.create_withdrawal('4000')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.create_withdrawal('1001').status_code, 400)
+        self.assertEqual(self.create_withdrawal('0.5').status_code, 400)
+
+    def test_only_pending_withdrawals_can_be_processed_and_paid_amount_stays_reserved(self):
+        withdrawal = self.create_withdrawal('5000')
+        self.assertEqual(withdrawal.status_code, 201)
+        withdrawal_id = withdrawal.json()['id']
+
+        processed = self.request('patch', f'/internal/withdrawals/{withdrawal_id}/', {'status': 'paid'})
+        self.assertEqual(processed.status_code, 200)
+        self.assertEqual(self.create_withdrawal('1').status_code, 400)
+        self.assertEqual(self.request('patch', f'/internal/withdrawals/{withdrawal_id}/', {'status': 'rejected'}).status_code, 409)
+
+    def test_rejected_withdrawal_releases_the_reserved_amount(self):
+        withdrawal = self.create_withdrawal('5000')
+        response = self.request('patch', f"/internal/withdrawals/{withdrawal.json()['id']}/", {'status': 'rejected'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.create_withdrawal('5000').status_code, 201)
+
+    def test_provider_earnings_include_all_completed_services_and_reserved_requests(self):
+        self.assertEqual(self.create_withdrawal('1500').status_code, 201)
+        response = self.request('get', f'/internal/provider-earnings/?provider_id={self.provider.id}')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['completed_total'], 5000.0)
+        self.assertEqual(response.json()['available_balance'], 3500.0)
 
 
 class HealthEndpointTests(TestCase):

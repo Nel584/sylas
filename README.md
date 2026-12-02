@@ -75,11 +75,20 @@ The three demo buttons perform real API logins using the seeded credentials. The
 ## Authorization model
 
 - **Customer:** browse services, create bookings for their own account, view only their appointments, cancel only `pending` or `confirmed` visits, and confirm completion only after the provider requests checkout.
-- **Provider:** view only appointments assigned to their provider ID, publish services owned by that ID, and progress jobs through `pending → confirmed → in_progress → completion_requested`; the customer then confirms `completed`.
-- **Admin:** view platform-wide appointments and analytics, export reports, and cancel eligible visits for operational intervention. Admins cannot mark technician work complete.
+- **Enterprise:** access a company-specific workspace and saved business profile, create delivery requests, view delivery status and review completed-delivery amounts and activity statistics.
+- **Provider:** view only appointments assigned to their provider ID, publish services owned by that ID, progress jobs through `pending → confirmed → in_progress → completion_requested`, and request withdrawals against completed-service amounts; the customer then confirms `completed`.
+- **Admin:** view platform-wide appointments and analytics, export reports, cancel eligible visits, deactivate or reactivate customer/provider/enterprise accounts, and review provider withdrawal requests. Admins cannot mark technician work complete.
 - Status changes are emitted to both customer and provider Socket.IO rooms so each dashboard stays synchronized.
 
+Provider withdrawals are requests for manual Mobile Money processing, not automatic transfers. A request is limited to completed-service amounts not already reserved by pending or paid requests. Administrators should mark a request as paid only after completing the transfer; rejected requests release the reserved amount. Account deactivation is reversible and preserves the account history.
+
 The React application hides unauthorized routes, but the Express gateway is the enforcement boundary. Every protected request reloads the active account and current role from PostgreSQL before authorization, so a disabled account or changed role takes effect immediately. Provider IDs, customer IDs, prices and appointment ownership are derived or verified server-side.
+
+## Account recovery
+
+Password recovery is sent by email only. Configure `SMTP_URL` for the gateway to deliver verification codes; `EMAIL_FROM` can override the default sender and must be an address authorized by your SMTP provider. With Gmail, use an app password (not the account password), and URL-encode special characters in the SMTP URL, for example `smtps://user%40gmail.com:APP_PASSWORD@smtp.gmail.com:465`. For local PowerShell development, set `$env:SMTP_URL` and `$env:EMAIL_FROM` in the gateway terminal before starting it; Docker Compose reads these values from the root `.env` file. Recovery requests return an explicit service-unavailable error when `SMTP_URL` is empty. Codes expire after five minutes, are limited to five attempts, and can only be used once. Account registration supports an optional unique phone number in international format (`+229…`), which can also be used to sign in; password recovery still requires the account email address.
+
+The contact form sends messages through the same SMTP transport to `CONTACT_EMAIL` (default: `Sylas08@outlook.fr`) and uses the sender's address as `Reply-To`. The form confirms success only when the SMTP server accepts the message; if SMTP is missing or sending fails, it displays an error and keeps the entered content.
 
 ## Local development
 

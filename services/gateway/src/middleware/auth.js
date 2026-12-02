@@ -10,6 +10,9 @@ export async function authenticate(req, res, next) {
     const claims = jwt.verify(value.slice(7), config.jwtSecret);
     const { data: account } = await dataService.get(`/users/${claims.sub}/`);
     if (!account.is_active) return res.status(403).json({ message: 'This account is disabled' });
+    if ((claims.token_version ?? 0) !== account.token_version) {
+      return res.status(401).json({ message: 'Your session has expired. Please sign in again.' });
+    }
 
     // Authorization always uses the current database role, not a potentially
     // stale role embedded in a previously issued JWT.

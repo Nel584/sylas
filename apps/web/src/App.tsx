@@ -5,12 +5,13 @@ import { useApp } from './lib/useApp';
 import type { Role } from './lib/types';
 import { dashboardPathFor } from './lib/roles';
 import HomePage from './pages/HomePage';
-import ServicesPage from './pages/ServicesPage';
 import DashboardPage from './pages/DashboardPage';
 import ProviderPage from './pages/ProviderPage';
 import AdminPage from './pages/AdminPage';
+import EnterprisePage from './pages/EnterprisePage';
 import AppointmentsPage from './pages/AppointmentsPage';
 import AuthPage from './pages/AuthPage';
+import PasswordRecoveryPage from './pages/PasswordRecoveryPage';
 import AboutPage from './pages/AboutPage';
 import ContactPage from './pages/ContactPage';
 import TariffsPage from './pages/TariffsPage';
@@ -22,7 +23,7 @@ import Toast from './components/Toast';
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, initializing } = useApp();
   const location = useLocation();
-  if (initializing) return <div className="route-loading">Loading your workspace…</div>;
+  if (initializing) return <div className="route-loading">Chargement de votre espace…</div>;
   if (!user) return <Navigate to={`/login?next=${encodeURIComponent(location.pathname)}`} replace />;
   return children;
 }
@@ -45,17 +46,25 @@ export default function App() {
       <Routes>
         <Route element={<MainLayout />}>
           <Route index element={<HomePage />} />
-          <Route path="services" element={<ServicesPage />} />
+          <Route path="services" element={<Navigate to="/tarifs#tarifs-services" replace />} />
           <Route path="tarifs" element={<TariffsPage />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="contact" element={<ContactPage />} />
           <Route path="login" element={<AuthPage />} />
           <Route path="register" element={<AuthPage />} />
+          <Route path="mot-de-passe-oublie" element={<PasswordRecoveryPage />} />
         </Route>
         <Route path="app" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<WorkspaceHome />} />
           <Route path="customer" element={<RoleGate roles={['customer']}><DashboardPage /></RoleGate>} />
           <Route path="appointments" element={<RoleGate roles={['customer']}><AppointmentsPage /></RoleGate>} />
+          <Route path="enterprise" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
+          <Route path="enterprise/profile" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
+          <Route path="enterprise/deliveries" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
+          <Route path="enterprise/deliveries/new" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
+          <Route path="enterprise/tracking" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
+          <Route path="enterprise/payments" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
+          <Route path="enterprise/analytics" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
           <Route path="provider" element={<RoleGate roles={['provider']}><ProviderPage /></RoleGate>} />
           <Route path="provider/courses" element={<RoleGate roles={['provider']}><ProviderPage /></RoleGate>} />
           <Route path="provider/livraisons" element={<RoleGate roles={['provider']}><ProviderPage /></RoleGate>} />
@@ -65,6 +74,7 @@ export default function App() {
           <Route path="provider/parametres" element={<RoleGate roles={['provider']}><ProviderPage /></RoleGate>} />
           <Route path="provider/aide" element={<RoleGate roles={['provider']}><ProviderPage /></RoleGate>} />
           <Route path="admin" element={<RoleGate roles={['admin']}><AdminPage /></RoleGate>} />
+          <Route path="admin/users" element={<RoleGate roles={['admin']}><AdminPage /></RoleGate>} />
           <Route path="admin/profile" element={<RoleGate roles={['admin']}><AdminPage /></RoleGate>} />
           <Route path="admin/deliveries" element={<RoleGate roles={['admin']}><AdminPage /></RoleGate>} />
           <Route path="admin/deliveries/new" element={<RoleGate roles={['admin']}><AdminPage /></RoleGate>} />

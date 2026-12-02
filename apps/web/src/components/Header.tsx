@@ -1,4 +1,4 @@
-import { Bell, Building2, ChevronDown, Menu, X } from 'lucide-react';
+import { Bell, ChevronDown, Menu, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import Logo from './Logo';
@@ -30,9 +30,6 @@ export default function Header() {
           <NavLink to="/contact" onClick={() => setOpen(false)}>Contact</NavLink>
         </nav>
         <div className="header-actions">
-          <Link className="admin-site-workspace" to="/app/admin" aria-label="Accéder à l’espace administrateur" title="Espace administrateur">
-            <Building2 size={18} /><span>Espace admin</span>
-          </Link>
           {user ? (
             <>
               <Link className="icon-button notification-button" to={dashboardPath} aria-label="Notifications">

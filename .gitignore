@@ -8,3 +8,8 @@ __pycache__/
 staticfiles/
 .DS_Store
 coverage/
+
+services/gateway/.env.txt
+
+apps/web/node_modules/
+apps/web/dist/

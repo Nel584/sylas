@@ -60,6 +60,8 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: 7d
       SMTP_URL: ${SMTP_URL:-}
+      EMAIL_FROM: "${EMAIL_FROM:-Sylas <Sylas08@outlook.fr>}"
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-Sylas08@outlook.fr}
     depends_on:
       data-service:
         condition: service_healthy

@@ -35,8 +35,8 @@ else:
             'CONN_MAX_AGE': 60,
         }
     }
-LANGUAGE_CODE = 'en-us'
-TIME_ZONE = 'Asia/Karachi'
+LANGUAGE_CODE = 'fr-fr'
+TIME_ZONE = 'Africa/Porto-Novo'
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = 'static/'

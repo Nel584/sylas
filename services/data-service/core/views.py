@@ -1,10 +1,15 @@
+import hmac
+from datetime import timedelta
+from decimal import Decimal
+from django.db import transaction
 from django.db.models import Count, Sum
 from django.http import Http404, JsonResponse
-from rest_framework import filters, status, viewsets
+from rest_framework import filters, serializers, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from .models import Appointment, Category, Notification, Service, User
-from .serializers import AppointmentSerializer, CategorySerializer, InternalUserSerializer, NotificationSerializer, ServiceSerializer, UserSerializer
+from django.utils import timezone
+from .models import Appointment, Category, EnterpriseProfile, Notification, PasswordResetChallenge, Service, User, WithdrawalRequest
+from .serializers import AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, NotificationSerializer, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
 
 def health_view(_request):
     # Keep container health independent from DRF authentication, renderers,
@@ -24,12 +29,266 @@ class UserByEmailView(APIView):
             raise Http404 from exc
         return Response(InternalUserSerializer(user).data)
 
+class UserByPhoneView(APIView):
+    def get(self, request):
+        try:
+            user = User.objects.get(phone=request.query_params.get('phone', ''))
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        return Response(InternalUserSerializer(user).data)
+
+class AdminUserListView(APIView):
+    def get(self, request):
+        users = User.objects.exclude(role='admin').order_by('-created_at')
+        return Response(UserSerializer(users, many=True).data)
+
+
+class AdminUserStatusView(APIView):
+    def patch(self, request, user_id):
+        body = AdminUserStatusInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        with transaction.atomic():
+            try:
+                user = User.objects.select_for_update().get(pk=user_id)
+            except User.DoesNotExist as exc:
+                raise Http404 from exc
+            if user.role not in ['provider', 'customer', 'enterprise']:
+                return Response({'message': 'Ce type de compte ne peut pas être modifié ici.'}, status=status.HTTP_403_FORBIDDEN)
+            is_active = body.validated_data['is_active']
+            if user.is_active != is_active:
+                user.is_active = is_active
+                if not is_active:
+                    user.token_version += 1
+                user.save(update_fields=['is_active', 'token_version', 'updated_at'])
+        return Response(UserSerializer(user).data)
+
+
+class WithdrawalRequestListCreateView(APIView):
+    def get(self, request):
+        queryset = WithdrawalRequest.objects.select_related('provider')
+        provider_id = request.query_params.get('provider_id')
+        if provider_id:
+            queryset = queryset.filter(provider_id=provider_id)
+        status_filter = request.query_params.get('status')
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        return Response(WithdrawalRequestSerializer(queryset, many=True).data)
+
+    def post(self, request):
+        body = WithdrawalRequestCreateInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        provider = body.validated_data['provider_id']
+        amount = body.validated_data['amount']
+        payout_phone = body.validated_data['payout_phone']
+
+        try:
+            with transaction.atomic():
+                provider = User.objects.select_for_update().get(pk=provider.pk, role='provider', is_active=True)
+                completed_total = Appointment.objects.filter(
+                    provider=provider,
+                    status='completed',
+                ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+                reserved_total = WithdrawalRequest.objects.filter(
+                    provider=provider,
+                    status__in=['pending', 'paid'],
+                ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+                available_balance = completed_total - reserved_total
+                if amount > available_balance:
+                    return Response(
+                        {'message': 'Le montant demandé dépasse le solde de prestations terminées disponible.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                withdrawal = WithdrawalRequest.objects.create(
+                    provider=provider,
+                    amount=amount,
+                    payout_phone=payout_phone,
+                )
+        except User.DoesNotExist:
+            return Response({'message': 'Le compte livreur n’est plus actif.'}, status=status.HTTP_403_FORBIDDEN)
+        return Response(WithdrawalRequestSerializer(withdrawal).data, status=status.HTTP_201_CREATED)
+
+
+class ProviderEarningsView(APIView):
+    def get(self, request):
+        provider_id = serializers.UUIDField().run_validation(request.query_params.get('provider_id'))
+        try:
+            provider = User.objects.get(pk=provider_id, role='provider')
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        completed_total = Appointment.objects.filter(
+            provider=provider,
+            status='completed',
+        ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+        reserved_total = WithdrawalRequest.objects.filter(
+            provider=provider,
+            status__in=['pending', 'paid'],
+        ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+        return Response({
+            'completed_total': completed_total,
+            'available_balance': max(Decimal('0'), completed_total - reserved_total),
+        })
+
+
+class WithdrawalRequestReviewView(APIView):
+    def patch(self, request, withdrawal_id):
+        body = WithdrawalRequestReviewInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        with transaction.atomic():
+            try:
+                withdrawal = WithdrawalRequest.objects.select_for_update().select_related('provider').get(pk=withdrawal_id)
+            except WithdrawalRequest.DoesNotExist as exc:
+                raise Http404 from exc
+            if withdrawal.status != 'pending':
+                return Response(
+                    {'message': 'Cette demande de retrait a déjà été traitée.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            withdrawal.status = body.validated_data['status']
+            withdrawal.admin_note = body.validated_data['admin_note']
+            withdrawal.processed_at = timezone.now()
+            withdrawal.save(update_fields=['status', 'admin_note', 'processed_at', 'updated_at'])
+        return Response(WithdrawalRequestSerializer(withdrawal).data)
+
+
+class EnterpriseProfileView(APIView):
+    def get_object(self, user_id):
+        user = User.objects.get(pk=user_id, role='enterprise')
+        profile, _ = EnterpriseProfile.objects.get_or_create(
+            user=user,
+            defaults={
+                'business_name': user.name,
+                'phone': user.phone or '',
+                'email': user.email,
+                'address': user.city,
+            },
+        )
+        return profile
+
+    def get(self, request, user_id):
+        try:
+            profile = self.get_object(user_id)
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        return Response(EnterpriseProfileSerializer(profile).data)
+
+    def patch(self, request, user_id):
+        try:
+            profile = self.get_object(user_id)
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        serializer = EnterpriseProfileSerializer(profile, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+class PasswordResetRequestInput(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    code_hash = serializers.RegexField(r'^[0-9a-f]{64}$')
+    expires_at = serializers.DateTimeField()
+
+
+class PasswordResetVerifyInput(serializers.Serializer):
+    code_hash = serializers.RegexField(r'^[0-9a-f]{64}$')
+    reset_token_hash = serializers.RegexField(r'^[0-9a-f]{64}$')
+    reset_expires_at = serializers.DateTimeField()
+
+
+class PasswordResetCompleteInput(serializers.Serializer):
+    token_hash = serializers.RegexField(r'^[0-9a-f]{64}$')
+    password_hash = serializers.CharField(min_length=60, max_length=60)
+
+
+class PasswordResetRequestView(APIView):
+    def post(self, request):
+        body = PasswordResetRequestInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        email = body.validated_data['email'].strip().lower()
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user is None:
+            return Response({'id': None}, status=status.HTTP_202_ACCEPTED)
+
+        now = timezone.now()
+        PasswordResetChallenge.objects.filter(created_at__lt=now - timedelta(days=1)).delete()
+        with transaction.atomic():
+            locked_user = User.objects.select_for_update().get(pk=user.pk)
+            if not locked_user.is_active:
+                return Response({'id': None}, status=status.HTTP_202_ACCEPTED)
+            recent_requests = PasswordResetChallenge.objects.filter(
+                user=locked_user,
+                created_at__gte=now - timedelta(minutes=15),
+            ).count()
+            if recent_requests >= 3:
+                return Response({'id': None}, status=status.HTTP_202_ACCEPTED)
+            PasswordResetChallenge.objects.filter(user=locked_user, used_at__isnull=True).update(used_at=now)
+            challenge = PasswordResetChallenge.objects.create(
+                user=locked_user,
+                code_hash=body.validated_data['code_hash'],
+                expires_at=body.validated_data['expires_at'],
+            )
+        return Response({'id': str(challenge.id)}, status=status.HTTP_201_CREATED)
+
+class PasswordResetVerifyView(APIView):
+    def post(self, request, challenge_id):
+        body = PasswordResetVerifyInput(data=request.data)
+        body.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            try:
+                challenge = PasswordResetChallenge.objects.select_for_update().get(pk=challenge_id)
+            except PasswordResetChallenge.DoesNotExist:
+                return Response({'message': 'Invalid or expired code'}, status=status.HTTP_400_BAD_REQUEST)
+
+            now = timezone.now()
+            if challenge.used_at or challenge.verified_at or challenge.expires_at <= now or challenge.attempts >= 5:
+                return Response({'message': 'Invalid or expired code'}, status=status.HTTP_400_BAD_REQUEST)
+            challenge.attempts += 1
+            valid_code = hmac.compare_digest(challenge.code_hash, body.validated_data['code_hash'])
+            if valid_code:
+                challenge.verified_at = now
+                challenge.reset_token_hash = body.validated_data['reset_token_hash']
+                challenge.reset_expires_at = body.validated_data['reset_expires_at']
+                challenge.save(update_fields=['attempts', 'verified_at', 'reset_token_hash', 'reset_expires_at', 'updated_at'])
+            else:
+                challenge.save(update_fields=['attempts', 'updated_at'])
+
+        if not valid_code:
+            return Response({'message': 'Invalid or expired code'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'verified': True})
+
+class PasswordResetCompleteView(APIView):
+    def post(self, request, challenge_id):
+        body = PasswordResetCompleteInput(data=request.data)
+        body.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            try:
+                challenge = PasswordResetChallenge.objects.select_for_update().select_related('user').get(pk=challenge_id)
+            except PasswordResetChallenge.DoesNotExist:
+                return Response({'message': 'Invalid or expired reset session'}, status=status.HTTP_400_BAD_REQUEST)
+
+            now = timezone.now()
+            if (
+                challenge.used_at
+                or not challenge.verified_at
+                or not challenge.reset_expires_at
+                or challenge.reset_expires_at <= now
+                or not hmac.compare_digest(challenge.reset_token_hash, body.validated_data['token_hash'])
+            ):
+                return Response({'message': 'Invalid or expired reset session'}, status=status.HTTP_400_BAD_REQUEST)
+            challenge.user.password_hash = body.validated_data['password_hash']
+            challenge.user.token_version += 1
+            challenge.user.save(update_fields=['password_hash', 'token_version', 'updated_at'])
+            challenge.used_at = now
+            challenge.save(update_fields=['used_at', 'updated_at'])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Category.objects.filter(is_active=True)
     serializer_class = CategorySerializer
 
 class ServiceViewSet(viewsets.ModelViewSet):
-    queryset = Service.objects.select_related('provider', 'provider__provider_profile', 'category')
+    queryset = Service.objects.select_related('provider', 'provider__provider_profile', 'category').filter(provider__is_active=True)
     serializer_class = ServiceSerializer
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['title', 'description', 'provider__provider_profile__business_name']

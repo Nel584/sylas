@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import express from 'express';
+import jwt from 'jsonwebtoken';
+
+const adminId = '00000000-0000-4000-8000-000000000001';
+const providerId = '00000000-0000-4000-8000-000000000002';
+const withdrawalId = '00000000-0000-4000-8000-000000000003';
+const jwtSecret = 'route-test-secret-with-enough-length';
+const accounts = {
+  [adminId]: { id: adminId, role: 'admin', name: 'Admin', email: 'admin@example.com', is_active: true, token_version: 0 },
+  [providerId]: { id: providerId, role: 'provider', name: 'Provider', email: 'provider@example.com', is_active: true, token_version: 0 },
+};
+let statusUpdates = 0;
+let withdrawalReviews = 0;
+const withdrawalScopes = [];
+
+process.env.DATA_SERVICE_URL = 'http://127.0.0.1:0';
+process.env.INTERNAL_SERVICE_KEY = 'route-test-internal-key';
+process.env.JWT_SECRET = jwtSecret;
+process.env.NODE_ENV = 'test';
+
+const dataApp = express();
+dataApp.use(express.json());
+dataApp.get('/internal/users/:id/', (req, res) => res.json(accounts[req.params.id] ?? {}));
+dataApp.get('/internal/admin/users/', (_req, res) => res.json([]));
+dataApp.patch('/internal/admin/users/:id/status/', (req, res) => {
+  statusUpdates += 1;
+  return res.json({ ...accounts[req.params.id], is_active: req.body.is_active });
+});
+dataApp.get('/internal/withdrawals/', (req, res) => {
+  withdrawalScopes.push(req.query.provider_id ?? 'all');
+  return res.json([]);
+});
+dataApp.get('/internal/provider-earnings/', (_req, res) => res.json({ completed_total: 0, available_balance: 0 }));
+dataApp.patch('/internal/withdrawals/:id/', (req, res) => {
+  withdrawalReviews += 1;
+  return res.json({ id: req.params.id, status: req.body.status });
+});
+
+const dataServer = dataApp.listen(0, '127.0.0.1');
+await new Promise((resolve) => dataServer.once('listening', resolve));
+process.env.DATA_SERVICE_URL = `http://127.0.0.1:${dataServer.address().port}`;
+
+const [{ default: adminRoutes }, { default: withdrawalRoutes }] = await Promise.all([
+  import('../src/routes/admin.js'),
+  import('../src/routes/withdrawals.js'),
+]);
+
+const apiApp = express();
+apiApp.use(express.json());
+apiApp.use('/api/admin', adminRoutes);
+apiApp.use('/api/withdrawals', withdrawalRoutes);
+const apiServer = apiApp.listen(0, '127.0.0.1');
+await new Promise((resolve) => apiServer.once('listening', resolve));
+
+after(async () => {
+  await Promise.all([
+    new Promise((resolve, reject) => dataServer.close((error) => error ? reject(error) : resolve())),
+    new Promise((resolve, reject) => apiServer.close((error) => error ? reject(error) : resolve())),
+  ]);
+});
+
+const request = (path, roleId, init = {}) => fetch(`http://127.0.0.1:${apiServer.address().port}${path}`, {
+  ...init,
+  headers: {
+    Authorization: `Bearer ${jwt.sign({ sub: roleId, token_version: 0 }, jwtSecret)}`,
+    'Content-Type': 'application/json',
+    ...init.headers,
+  },
+});
+
+test('only admins can change account status or process provider withdrawals', async () => {
+  const providerStatus = await request(`/api/admin/users/${providerId}/status`, providerId, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_active: false }),
+  });
+  assert.equal(providerStatus.status, 403);
+  assert.equal(statusUpdates, 0);
+
+  const adminStatus = await request(`/api/admin/users/${providerId}/status`, adminId, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_active: false }),
+  });
+  assert.equal(adminStatus.status, 200);
+  assert.equal(statusUpdates, 1);
+
+  const providerReview = await request(`/api/withdrawals/${withdrawalId}`, providerId, {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'paid' }),
+  });
+  assert.equal(providerReview.status, 403);
+  assert.equal(withdrawalReviews, 0);
+
+  const adminReview = await request(`/api/withdrawals/${withdrawalId}`, adminId, {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'paid' }),
+  });
+  assert.equal(adminReview.status, 200);
+  assert.equal(withdrawalReviews, 1);
+});
+
+test('providers are scoped to their withdrawals while admins can list all requests', async () => {
+  const providerResponse = await request('/api/withdrawals', providerId);
+  assert.equal(providerResponse.status, 200);
+  assert.deepEqual(await providerResponse.json(), {
+    requests: [],
+    completed_total: 0,
+    available_balance: 0,
+  });
+
+  const customerResponse = await request('/api/withdrawals', adminId);
+  assert.equal(customerResponse.status, 200);
+  assert.deepEqual(await customerResponse.json(), []);
+  assert.deepEqual(withdrawalScopes, [providerId, 'all']);
+});
