@@ -14,5 +14,5 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY . .
 RUN chmod +x /app/entrypoint.sh
 
-EXPOSE 8000
+EXPOSE 5173
 CMD ["/app/entrypoint.sh"]
