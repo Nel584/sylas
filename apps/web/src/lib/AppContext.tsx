@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { io } from 'socket.io-client';
-import type { Analytics, Appointment, AppointmentStatus, Category, Notification, Role, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, Notification, Service, User } from './types';
 import { apiRequest, mapAnalytics, mapAppointment, mapCategory, mapService, mapUser } from './api';
 import { AppContext } from './appContextState';
+import type { AuthOtpRequestInput } from './appContextState';
 import { statusLabel } from './format';
 
 interface BookingInput {
@@ -11,18 +12,6 @@ interface BookingInput {
   time: string;
   address: string;
   notes?: string;
-}
-
-interface LoginInput {
-  email: string;
-  password: string;
-}
-
-interface RegisterInput extends LoginInput {
-  name: string;
-  phone?: string;
-  role: 'customer' | 'provider' | 'enterprise';
-  city: string;
 }
 
 interface ServiceInput {
@@ -44,12 +33,6 @@ interface AdminDeliveryInput {
   address: string;
   notes?: string;
 }
-
-const demoCredentials: Record<Exclude<Role, 'enterprise'>, { email: string; password: string }> = {
-  customer: { email: 'customer@homeserve.local', password: 'Password123!' },
-  provider: { email: 'provider@homeserve.local', password: 'Password123!' },
-  admin: { email: 'admin@homeserve.local', password: 'Password123!' },
-};
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -163,27 +146,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return normalized;
   };
 
-  const login = async ({ email, password }: LoginInput) => {
-    const result = await apiRequest<{ token: string; user: Record<string, unknown> }>('/auth/login', {
+  const requestAuthOtp = async (input: AuthOtpRequestInput) => {
+    return apiRequest<{ requestId: string; phoneHint: string | null }>('/auth/otp/request', {
       method: 'POST',
-      body: JSON.stringify({ identifier: email, password }),
+      body: JSON.stringify(input),
+    });
+  };
+
+  const verifyAuthOtp = async (requestId: string, code: string) => {
+    const result = await apiRequest<{ token: string; user: Record<string, unknown> }>('/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ requestId, code }),
     });
     const activeUser = await persistSession(result.token, result.user);
     showToast('Bon retour sur Sylas.');
     return activeUser;
   };
-
-  const register = async ({ email, password, name, phone, role, city }: RegisterInput) => {
-    const result = await apiRequest<{ token: string; user: Record<string, unknown> }>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, name, phone: phone || undefined, role, city }),
-    });
-    const activeUser = await persistSession(result.token, result.user);
-    showToast('Votre compte Sylas est prêt.');
-    return activeUser;
-  };
-
-  const loginDemo = (role: Exclude<Role, 'enterprise'>) => login(demoCredentials[role]);
 
   const logout = () => {
     localStorage.removeItem('homeserve_token');
@@ -265,9 +243,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     analytics,
     selectedService,
     toast,
-    login,
-    register,
-    loginDemo,
+    requestAuthOtp,
+    verifyAuthOtp,
     logout,
     refreshData,
     openBooking: setSelectedService,
