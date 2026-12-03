@@ -8,7 +8,7 @@ import HomePage from './pages/HomePage';
 import DashboardPage from './pages/DashboardPage';
 import ProviderPage from './pages/ProviderPage';
 import AdminPage from './pages/AdminPage';
-import EnterprisePage from './pages/EnterprisePage';
+import EnterprisePage from './pages/EntreprisePage';
 import AppointmentsPage from './pages/AppointmentsPage';
 import AuthPage from './pages/AuthPage';
 import PasswordRecoveryPage from './pages/PasswordRecoveryPage';
