@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { Analytics, Appointment, AppointmentStatus, Category, Notification, Role, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, Notification, Service, User } from './types';
 
 interface BookingInput {
   service: Service;
@@ -9,17 +9,9 @@ interface BookingInput {
   notes?: string;
 }
 
-interface LoginInput {
-  email: string;
-  password: string;
-}
-
-interface RegisterInput extends LoginInput {
-  name: string;
-  phone?: string;
-  role: 'customer' | 'provider' | 'enterprise';
-  city: string;
-}
+export type AuthOtpRequestInput =
+  | { flow: 'login'; email: string }
+  | { flow: 'register'; email: string; role: 'customer' | 'provider' | 'enterprise'; name?: string; phone: string };
 
 interface ServiceInput {
   category: string;
@@ -54,9 +46,8 @@ export interface AppContextValue {
   analytics: Analytics | null;
   selectedService: Service | null;
   toast: string | null;
-  login: (input: LoginInput) => Promise<User>;
-  register: (input: RegisterInput) => Promise<User>;
-  loginDemo: (role: Exclude<Role, 'enterprise'>) => Promise<User>;
+  requestAuthOtp: (input: AuthOtpRequestInput) => Promise<{ requestId: string; phoneHint: string | null }>;
+  verifyAuthOtp: (requestId: string, code: string) => Promise<User>;
   logout: () => void;
   refreshData: () => Promise<void>;
   openBooking: (service: Service) => void;

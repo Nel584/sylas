@@ -4,30 +4,29 @@ Base URL: `/api`
 
 ## Authentication
 
-### `POST /auth/register`
-
-Creates a customer or provider account.
+### `POST /auth/otp/request`
 
 ```json
 {
-  "name": "Madhusudhan",
-  "email": "Madhusudhan@gmail.com",
-  "password": "strong-password",
-  "role": "customer",
-  "city": "Kathmandu"
+  "flow": "login",
+  "email": "customer@example.com"
 }
 ```
 
-### `POST /auth/login`
+For registration, use `flow: "register"` and provide `role`, international-format `phone`, and `name` for providers and enterprises. Customers only need email and phone; their display name is derived from the email. Enterprise registration also requires a phone because all roles receive login codes by SMS.
 
-Returns a JWT and safe user profile.
+The response contains a short-lived `requestId`. If the account exists and has a phone, the gateway sends a six-digit SMS code. Registration does not create an account until that code is verified.
+
+### `POST /auth/otp/verify`
 
 ```json
 {
-  "email": "customer@homeserve.local",
-  "password": "Password123!"
+  "requestId": "uuid",
+  "code": "123456"
 }
 ```
+
+A successful verification consumes the code and returns a JWT and safe user profile. Codes expire after five minutes, allow at most five attempts, and can only be used once. Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` on the gateway to enable SMS delivery.
 
 Authenticated requests use `Authorization: Bearer <token>`. After verifying the JWT signature, the gateway reloads the account from PostgreSQL for every protected request and authorizes with its current active state and role. `GET /auth/me` returns that current safe user profile.
 

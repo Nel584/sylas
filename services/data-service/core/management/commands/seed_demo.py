@@ -1,6 +1,8 @@
 from datetime import date, time, timedelta
 import bcrypt
-from django.core.management.base import BaseCommand
+import os
+import re
+from django.core.management.base import BaseCommand, CommandError
 from core.models import Appointment, Category, Notification, ProviderProfile, Service, User
 
 PASSWORD = 'Password123!'
@@ -12,17 +14,35 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         password_hash = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(rounds=12)).decode()
 
+        def demo_phone(variable):
+            phone = os.getenv(variable, '').strip()
+            if phone and not re.fullmatch(r'\+[1-9]\d{7,14}', phone):
+                raise CommandError(f'{variable} must use international phone format, for example +2290123456789.')
+            return phone
+
+        admin_phone = demo_phone('DEMO_ADMIN_PHONE')
+        provider_phone = demo_phone('DEMO_PROVIDER_PHONE')
+        customer_phone = demo_phone('DEMO_CUSTOMER_PHONE')
         admin, _ = User.objects.update_or_create(
             email='admin@homeserve.local',
-            defaults={'name': 'Sara Malik', 'password_hash': password_hash, 'role': 'admin', 'city': 'Karachi', 'is_active': True},
+            defaults={
+                'name': 'Sara Malik', 'password_hash': password_hash, 'role': 'admin', 'city': 'Karachi', 'is_active': True,
+                **({'phone': admin_phone} if admin_phone else {}),
+            },
         )
         provider, _ = User.objects.update_or_create(
             email='provider@homeserve.local',
-            defaults={'name': 'Hamza Siddiqui', 'password_hash': password_hash, 'role': 'provider', 'city': 'Karachi', 'is_active': True},
+            defaults={
+                'name': 'Hamza Siddiqui', 'password_hash': password_hash, 'role': 'provider', 'city': 'Karachi', 'is_active': True,
+                **({'phone': provider_phone} if provider_phone else {}),
+            },
         )
         customer, _ = User.objects.update_or_create(
             email='customer@homeserve.local',
-            defaults={'name': 'Ayesha Khan', 'password_hash': password_hash, 'role': 'customer', 'city': 'Karachi', 'is_active': True},
+            defaults={
+                'name': 'Ayesha Khan', 'password_hash': password_hash, 'role': 'customer', 'city': 'Karachi', 'is_active': True,
+                **({'phone': customer_phone} if customer_phone else {}),
+            },
         )
         mariam, _ = User.objects.update_or_create(
             email='mariam@homeserve.local',

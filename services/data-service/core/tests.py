@@ -4,7 +4,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Appointment, Category, EnterpriseProfile, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
+from .models import Appointment, AuthOtpChallenge, Category, EnterpriseProfile, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
 
 
 class AppointmentRulesTests(TestCase):
@@ -110,6 +110,133 @@ class RegistrationRulesTests(TestCase):
             'city': 'Cotonou',
         }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
         self.assertEqual(response.status_code, 400)
+
+class AuthOtpFlowTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.internal_key = 'development-internal-key-change-me'
+        self.code_hash = hashlib.sha256(b'123456').hexdigest()
+
+    def request(self, method, path, data=None):
+        return getattr(self.client, method)(
+            path,
+            data,
+            format='json',
+            HTTP_X_INTERNAL_KEY=self.internal_key,
+        )
+
+    def create_registration_challenge(self, **overrides):
+        payload = {
+            'kind': 'register',
+            'email': 'new-provider@example.com',
+            'name': 'New Provider',
+            'phone': '+2290123456789',
+            'role': 'provider',
+            'city': 'Cotonou',
+            'password_hash': 'x' * 60,
+            'code_hash': self.code_hash,
+            'expires_at': (timezone.now() + timedelta(minutes=5)).isoformat(),
+        }
+        payload.update(overrides)
+        return self.request('post', '/internal/auth-otp-challenges/', payload)
+
+    def test_registration_creates_account_only_after_valid_sms_code(self):
+        started = self.create_registration_challenge()
+        self.assertEqual(started.status_code, 201)
+        self.assertEqual(started.json()['phone'], '+2290123456789')
+        self.assertFalse(User.objects.filter(email='new-provider@example.com').exists())
+
+        verified = self.request(
+            'post',
+            f"/internal/auth-otp-challenges/{started.json()['id']}/verify/",
+            {'code_hash': self.code_hash},
+        )
+        self.assertEqual(verified.status_code, 200)
+        user = User.objects.get(email='new-provider@example.com')
+        self.assertEqual(user.role, 'provider')
+        self.assertTrue(ProviderProfile.objects.filter(user=user).exists())
+        self.assertEqual(verified.json()['user']['id'], str(user.id))
+
+    def test_enterprise_registration_saves_company_identity_and_phone(self):
+        started = self.create_registration_challenge(
+            email='company@example.com',
+            name='Sylas Logistics',
+            phone='+2290123456780',
+            role='enterprise',
+        )
+        self.assertEqual(started.status_code, 201)
+        verified = self.request(
+            'post',
+            f"/internal/auth-otp-challenges/{started.json()['id']}/verify/",
+            {'code_hash': self.code_hash},
+        )
+        self.assertEqual(verified.status_code, 200)
+        user = User.objects.get(email='company@example.com')
+        profile = EnterpriseProfile.objects.get(user=user)
+        self.assertEqual(profile.business_name, 'Sylas Logistics')
+        self.assertEqual(profile.phone, '+2290123456780')
+
+    def test_invalid_code_increments_attempt_count_and_valid_code_is_one_time(self):
+        started = self.create_registration_challenge()
+        challenge_id = started.json()['id']
+
+        invalid = self.request(
+            'post',
+            f'/internal/auth-otp-challenges/{challenge_id}/verify/',
+            {'code_hash': hashlib.sha256(b'654321').hexdigest()},
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(AuthOtpChallenge.objects.get(pk=challenge_id).attempts, 1)
+
+        valid = self.request(
+            'post',
+            f'/internal/auth-otp-challenges/{challenge_id}/verify/',
+            {'code_hash': self.code_hash},
+        )
+        self.assertEqual(valid.status_code, 200)
+
+        replay = self.request(
+            'post',
+            f'/internal/auth-otp-challenges/{challenge_id}/verify/',
+            {'code_hash': self.code_hash},
+        )
+        self.assertEqual(replay.status_code, 400)
+
+    def test_login_challenge_returns_existing_account_without_creating_another(self):
+        user = User.objects.create(
+            name='Existing User',
+            email='existing@example.com',
+            phone='+2290123456789',
+            password_hash='x' * 60,
+            role='customer',
+            city='Cotonou',
+        )
+        started = self.request('post', '/internal/auth-otp-challenges/', {
+            'kind': 'login',
+            'email': user.email,
+            'code_hash': self.code_hash,
+            'expires_at': (timezone.now() + timedelta(minutes=5)).isoformat(),
+        })
+        self.assertEqual(started.status_code, 201)
+
+        verified = self.request(
+            'post',
+            f"/internal/auth-otp-challenges/{started.json()['id']}/verify/",
+            {'code_hash': self.code_hash},
+        )
+        self.assertEqual(verified.status_code, 200)
+        self.assertEqual(verified.json()['user']['id'], str(user.id))
+        self.assertEqual(User.objects.count(), 1)
+
+    def test_expired_code_is_rejected(self):
+        started = self.create_registration_challenge(expires_at=(timezone.now() - timedelta(seconds=1)).isoformat())
+        response = self.request(
+            'post',
+            f"/internal/auth-otp-challenges/{started.json()['id']}/verify/",
+            {'code_hash': self.code_hash},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(User.objects.filter(email='new-provider@example.com').exists())
 
 
 class PasswordResetFlowTests(TestCase):

@@ -9,7 +9,7 @@ HomeServe is a production-style full-stack booking system for customers, service
 - Customer appointment history, server-backed booking, eligible cancellation and recommendations.
 - Provider-owned request queue, enforced status transitions and service publishing.
 - Admin-only marketplace analytics, operational cancellation and CSV export.
-- Seeded customer, provider and admin accounts that authenticate through the real API.
+- SMS one-time-code sign-in and role-specific account registration.
 - Express API gateway with JWT, bcrypt, role authorization, rate limits and Socket.IO.
 - Django REST Framework data service with Django ORM and PostgreSQL.
 - Collision-safe provider slots, immutable booking ownership and role-specific transition policies.
@@ -23,6 +23,7 @@ flowchart LR
     B <-->|Socket.IO| N
     N -->|X-Internal-Key| D[Django Data Service]
     D -->|Django ORM| P[(PostgreSQL)]
+    N -->|OTP SMS| S[Twilio]
     N -->|Optional SMTP| E[Email Provider]
 ```
 
@@ -61,15 +62,13 @@ docker compose ps
 
 ### Demo accounts
 
-All seeded accounts use `Password123!`.
-
 | Role | Email |
 |---|---|
 | Admin | `admin@homeserve.local` |
 | Provider | `provider@homeserve.local` |
 | Customer | `customer@homeserve.local` |
 
-The three demo buttons perform real API logins using the seeded credentials. There is no client-side role switch or unauthenticated dashboard access.
+Password-based sign-in is no longer used. Set `DEMO_ADMIN_PHONE`, `DEMO_PROVIDER_PHONE`, and/or `DEMO_CUSTOMER_PHONE` to real, reachable numbers in international format before running `seed_demo`; the code is sent to that number by SMS. New users can register from the site and verify their phone during signup. Configure Twilio on the gateway before testing OTP delivery. Never use example numbers for production accounts.
 
 
 ## Authorization model
@@ -84,11 +83,11 @@ Provider withdrawals are requests for manual Mobile Money processing, not automa
 
 The React application hides unauthorized routes, but the Express gateway is the enforcement boundary. Every protected request reloads the active account and current role from PostgreSQL before authorization, so a disabled account or changed role takes effect immediately. Provider IDs, customer IDs, prices and appointment ownership are derived or verified server-side.
 
-## Account recovery
+## SMS sign-in and signup
 
-Password recovery is sent by email only. Configure `SMTP_URL` for the gateway to deliver verification codes; `EMAIL_FROM` can override the default sender and must be an address authorized by your SMTP provider. With Gmail, use an app password (not the account password), and URL-encode special characters in the SMTP URL, for example `smtps://user%40gmail.com:APP_PASSWORD@smtp.gmail.com:465`. For local PowerShell development, set `$env:SMTP_URL` and `$env:EMAIL_FROM` in the gateway terminal before starting it; Docker Compose reads these values from the root `.env` file. Recovery requests return an explicit service-unavailable error when `SMTP_URL` is empty. Codes expire after five minutes, are limited to five attempts, and can only be used once. Account registration supports an optional unique phone number in international format (`+229…`), which can also be used to sign in; password recovery still requires the account email address.
+Sign-in and signup use SMS one-time codes through Twilio; passwords are not requested. Customers provide email and phone at signup; providers provide email, full name, and phone; enterprises provide email, company name, and phone. Every role signs in using email followed by a code sent to the registered phone. Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` in the gateway environment. Codes expire after five minutes, allow five attempts, and can only be used once. If a user loses access to their registered phone, an administrator must update the phone number before they can receive a new code.
 
-The contact form sends messages through the same SMTP transport to `CONTACT_EMAIL` (default: `Sylas08@outlook.fr`) and uses the sender's address as `Reply-To`. The form confirms success only when the SMTP server accepts the message; if SMTP is missing or sending fails, it displays an error and keeps the entered content.
+The contact form sends messages through SMTP to `CONTACT_EMAIL` (default: `Sylas08@outlook.fr`) and uses the sender's address as `Reply-To`. Configure `SMTP_URL` and `EMAIL_FROM` for contact messages. The form confirms success only when the SMTP server accepts the message.
 
 ## Local development
 
@@ -103,6 +102,9 @@ py -m venv .venv
 python -m pip install Django==5.1.5 djangorestframework==3.15.2 django-filter==24.3 bcrypt==4.2.1 whitenoise==6.8.2
 $env:USE_SQLITE = "true"
 $env:INTERNAL_SERVICE_KEY = "development-internal-key-change-me"
+$env:DEMO_ADMIN_PHONE = "replace-with-admin-phone-in-E164-format"
+$env:DEMO_PROVIDER_PHONE = "replace-with-provider-phone-in-E164-format"
+$env:DEMO_CUSTOMER_PHONE = "replace-with-customer-phone-in-E164-format"
 python manage.py migrate
 python manage.py seed_demo
 python manage.py runserver 127.0.0.1:8000
@@ -118,8 +120,13 @@ npm install
 $env:DATA_SERVICE_URL = "http://localhost:8000"
 $env:INTERNAL_SERVICE_KEY = "development-internal-key-change-me"
 $env:JWT_SECRET = "development-jwt-secret-change-me-123456"
+$env:TWILIO_ACCOUNT_SID = "your-twilio-account-sid"
+$env:TWILIO_AUTH_TOKEN = "your-twilio-auth-token"
+$env:TWILIO_FROM_NUMBER = "your-twilio-sms-enabled-number"
 npm run dev
 ```
+
+Replace the example phone values with real numbers you control, in international format (for example `+229…`), before running the seed command.
 
 ### React application
 
