@@ -11,25 +11,31 @@ import { config } from '../config.js';
 import { authenticate } from '../middleware/auth.js';
 
 const router = Router();
-const otpRequest = z.discriminatedUnion('flow', [
-  z.object({
-    flow: z.literal('login'),
-    email: z.string().trim().email().max(254),
-  }),
-  z.object({
-    flow: z.literal('register'),
-    email: z.string().trim().email().max(254),
-    role: z.enum(['customer', 'provider', 'enterprise']),
-    name: z.string().trim().min(2).max(120).optional(),
-    phone: z.preprocess(
-      (value) => typeof value === 'string' ? value.trim().replace(/[\s()-]/g, '') : value,
-      z.string().regex(/^\+[1-9]\d{7,14}$/),
-    ),
-  }),
-]);
+const otpRequest = z.object({
+  flow: z.literal('register'),
+  email: z.string().trim().email().max(254),
+  role: z.enum(['customer', 'provider', 'enterprise']),
+  password: z.string().min(8).max(128),
+  name: z.string().trim().min(2).max(120).optional(),
+  phone: z.preprocess(
+    (value) => typeof value === 'string' ? value.trim().replace(/[\s()-]/g, '') : value,
+    z.string().regex(/^\+[1-9]\d{7,14}$/),
+  ),
+});
 const otpVerification = z.object({
   requestId: z.string().uuid(),
   code: z.string().regex(/^\d{6}$/),
+});
+const loginCredentials = z.object({
+  email: z.string().trim().email().max(254),
+  password: z.string().min(1).max(128),
+});
+const loginLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Trop de tentatives de connexion. Réessayez dans quelques minutes.' },
 });
 const otpRequestLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -92,10 +98,29 @@ const createToken = (user) => jwt.sign(
 
 const maskPhone = (phone) => phone ? `${'•'.repeat(Math.max(0, phone.length - 2))}${phone.slice(-2)}` : null;
 
+router.post('/login', loginLimit, async (req, res, next) => {
+  try {
+    const body = loginCredentials.parse(req.body);
+    const { data: user } = await dataService.get('/users/by-email/', {
+      params: { email: body.email.toLowerCase() },
+    });
+    if (!user.is_active) return res.status(403).json({ message: 'Ce compte est désactivé. Contactez l’assistance.' });
+    if (!await bcrypt.compare(body.password, user.password_hash)) {
+      return res.status(401).json({ message: 'Adresse e-mail ou mot de passe incorrect.' });
+    }
+    return res.json({ token: createToken(user), user: safeUser(user) });
+  } catch (error) {
+    if (error.response?.status === 404) {
+      return res.status(401).json({ message: 'Adresse e-mail ou mot de passe incorrect.' });
+    }
+    return next(error);
+  }
+});
+
 router.post('/otp/request', otpRequestLimit, async (req, res, next) => {
   try {
     const body = otpRequest.parse(req.body);
-    if (body.flow === 'register' && body.role !== 'customer' && !body.name) {
+    if (body.role !== 'customer' && !body.name) {
       return res.status(400).json({ message: 'Le nom est requis pour ce type de compte.' });
     }
     if (!config.twilioAccountSid || !config.twilioAuthToken || !config.twilioFromNumber) {
@@ -103,19 +128,17 @@ router.post('/otp/request', otpRequestLimit, async (req, res, next) => {
     }
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const challenge = {
-      kind: body.flow,
+      kind: 'register',
       email: body.email.toLowerCase(),
       code_hash: digestResetValue(code),
       expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
     };
 
-    if (body.flow === 'register') {
-      challenge.role = body.role;
-      challenge.name = body.name ?? body.email.split('@', 1)[0];
-      challenge.phone = body.phone.replace(/[\s()-]/g, '');
-      challenge.city = 'Cotonou';
-      challenge.password_hash = await bcrypt.hash(randomBytes(32).toString('hex'), 12);
-    }
+    challenge.role = body.role;
+    challenge.name = body.name ?? body.email.split('@', 1)[0];
+    challenge.phone = body.phone.replace(/[\s()-]/g, '');
+    challenge.city = 'Cotonou';
+    challenge.password_hash = await bcrypt.hash(body.password, 12);
 
     const { data } = await dataService.post('/auth-otp-challenges/', challenge);
     if (data.phone) {
@@ -123,7 +146,7 @@ router.post('/otp/request', otpRequestLimit, async (req, res, next) => {
         to: data.phone,
         message: `Votre code Sylas est ${code}. Il expire dans 5 minutes. Ne le partagez avec personne.`,
       });
-    } else if (body.flow === 'register') {
+    } else {
       return res.status(503).json({ message: 'Aucun numéro de téléphone disponible pour envoyer le code.' });
     }
 

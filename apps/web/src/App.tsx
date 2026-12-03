@@ -11,6 +11,7 @@ import AdminPage from './pages/AdminPage';
 import EnterprisePage from './pages/EntreprisePage';
 import AppointmentsPage from './pages/AppointmentsPage';
 import AuthPage from './pages/AuthPage';
+import PasswordRecoveryPage from './pages/PasswordRecoveryPage';
 import AboutPage from './pages/AboutPage';
 import ContactPage from './pages/ContactPage';
 import TariffsPage from './pages/TariffsPage';
@@ -51,7 +52,7 @@ export default function App() {
           <Route path="contact" element={<ContactPage />} />
           <Route path="login" element={<AuthPage />} />
           <Route path="register" element={<AuthPage />} />
-          <Route path="mot-de-passe-oublie" element={<Navigate to="/login" replace />} />
+          <Route path="mot-de-passe-oublie" element={<PasswordRecoveryPage />} />
         </Route>
         <Route path="app" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<WorkspaceHome />} />

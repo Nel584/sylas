@@ -8,9 +8,15 @@ const challengeId = '11111111-1111-4111-8111-111111111111';
 const challengeCodes = new Map();
 const sentMessages = [];
 let currentChallenge;
+const users = new Map();
 
 const upstream = express();
 upstream.use(express.json());
+upstream.get('/internal/users/by-email/', (req, res) => {
+  const user = users.get(req.query.email.toLowerCase());
+  if (!user) return res.status(404).json({ message: 'Not found' });
+  return res.json(user);
+});
 upstream.post('/internal/auth-otp-challenges/', (req, res) => {
   currentChallenge = req.body;
   challengeCodes.set(challengeId, req.body.code_hash);
@@ -20,19 +26,19 @@ upstream.post('/internal/auth-otp-challenges/:id/verify/', (req, res) => {
   if (challengeCodes.get(req.params.id) !== req.body.code_hash) {
     return res.status(400).json({ message: 'Invalid code' });
   }
-  return res.json({
-    user: {
+  const user = {
       id: '22222222-2222-4222-8222-222222222222',
       name: currentChallenge.name ?? 'Existing Provider',
       email: currentChallenge.email,
       role: currentChallenge.role ?? 'provider',
       phone: currentChallenge.phone || '+2290123456789',
       city: currentChallenge.city ?? 'Cotonou',
-      password_hash: 'must-not-be-returned',
+      password_hash: currentChallenge.password_hash,
       token_version: 0,
       is_active: true,
-    },
-  });
+  };
+  users.set(user.email, user);
+  return res.json({ user });
 });
 const upstreamServer = upstream.listen(0, '127.0.0.1');
 await new Promise((resolve) => upstreamServer.once('listening', resolve));
@@ -68,7 +74,7 @@ after(async () => {
   })));
 });
 
-test('registration and email-only login issue SMS codes and create authenticated sessions', async () => {
+test('registration verifies SMS then email and password log in without sending another SMS', async () => {
   const registration = await originalFetch(`${apiUrl}/otp/request`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -78,6 +84,7 @@ test('registration and email-only login issue SMS codes and create authenticated
       email: 'provider@example.com',
       name: 'New Provider',
       phone: '+2290123456789',
+      password: 'StrongPass123!',
     }),
   });
   assert.equal(registration.status, 202);
@@ -99,22 +106,19 @@ test('registration and email-only login issue SMS codes and create authenticated
   assert.equal('password_hash' in registeredSession.user, false);
   assert.ok(registeredSession.token);
 
-  const login = await originalFetch(`${apiUrl}/otp/request`, {
+  const wrongPassword = await originalFetch(`${apiUrl}/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ flow: 'login', email: 'provider@example.com' }),
+    body: JSON.stringify({ email: 'provider@example.com', password: 'WrongPass123!' }),
   });
-  assert.equal(login.status, 202);
-  const loginRequest = await login.json();
-  assert.deepEqual(Object.keys(currentChallenge).sort(), ['code_hash', 'email', 'expires_at', 'kind']);
-  const loginCode = sentMessages[1].match(/\d{6}/)[0];
-  const loginHash = createHmac('sha256', process.env.JWT_SECRET).update(loginCode).digest('hex');
-  challengeCodes.set(challengeId, loginHash);
-  const loggedIn = await originalFetch(`${apiUrl}/otp/verify`, {
+  assert.equal(wrongPassword.status, 401);
+
+  const login = await originalFetch(`${apiUrl}/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ requestId: loginRequest.requestId, code: loginCode }),
+    body: JSON.stringify({ email: 'provider@example.com', password: 'StrongPass123!' }),
   });
-  assert.equal(loggedIn.status, 200);
-  assert.equal((await loggedIn.json()).user.email, 'provider@example.com');
+  assert.equal(login.status, 200);
+  assert.equal((await login.json()).user.email, 'provider@example.com');
+  assert.equal(sentMessages.length, 1);
 });
