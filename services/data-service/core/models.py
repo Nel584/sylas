@@ -38,10 +38,9 @@ class PasswordResetChallenge(TimeStampedModel):
         indexes = [models.Index(fields=['user', 'created_at'])]
 
 class AuthOtpChallenge(TimeStampedModel):
-    KIND_CHOICES = [('login', 'Login'), ('register', 'Register')]
+    KIND_CHOICES = [('register', 'Register')]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     kind = models.CharField(max_length=10, choices=KIND_CHOICES)
-    user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='auth_otp_challenges')
     email = models.EmailField()
     name = models.CharField(max_length=120, blank=True)
     phone = models.CharField(max_length=16, blank=True)

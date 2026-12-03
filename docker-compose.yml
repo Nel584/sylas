@@ -25,9 +25,6 @@ services:
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
       DJANGO_ALLOWED_HOSTS: '*'
-      DEMO_ADMIN_PHONE: ${DEMO_ADMIN_PHONE:-}
-      DEMO_PROVIDER_PHONE: ${DEMO_PROVIDER_PHONE:-}
-      DEMO_CUSTOMER_PHONE: ${DEMO_CUSTOMER_PHONE:-}
     depends_on:
       postgres:
         condition: service_healthy

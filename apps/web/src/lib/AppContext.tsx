@@ -146,6 +146,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return normalized;
   };
 
+  const login = async ({ email, password }: { email: string; password: string }) => {
+    const result = await apiRequest<{ token: string; user: Record<string, unknown> }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    const activeUser = await persistSession(result.token, result.user);
+    showToast('Bon retour sur Sylas.');
+    return activeUser;
+  };
+
   const requestAuthOtp = async (input: AuthOtpRequestInput) => {
     return apiRequest<{ requestId: string; phoneHint: string | null }>('/auth/otp/request', {
       method: 'POST',
@@ -243,6 +253,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     analytics,
     selectedService,
     toast,
+    login,
     requestAuthOtp,
     verifyAuthOtp,
     logout,

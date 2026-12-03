@@ -202,32 +202,6 @@ class AuthOtpFlowTests(TestCase):
         )
         self.assertEqual(replay.status_code, 400)
 
-    def test_login_challenge_returns_existing_account_without_creating_another(self):
-        user = User.objects.create(
-            name='Existing User',
-            email='existing@example.com',
-            phone='+2290123456789',
-            password_hash='x' * 60,
-            role='customer',
-            city='Cotonou',
-        )
-        started = self.request('post', '/internal/auth-otp-challenges/', {
-            'kind': 'login',
-            'email': user.email,
-            'code_hash': self.code_hash,
-            'expires_at': (timezone.now() + timedelta(minutes=5)).isoformat(),
-        })
-        self.assertEqual(started.status_code, 201)
-
-        verified = self.request(
-            'post',
-            f"/internal/auth-otp-challenges/{started.json()['id']}/verify/",
-            {'code_hash': self.code_hash},
-        )
-        self.assertEqual(verified.status_code, 200)
-        self.assertEqual(verified.json()['user']['id'], str(user.id))
-        self.assertEqual(User.objects.count(), 1)
-
     def test_expired_code_is_rejected(self):
         started = self.create_registration_challenge(expires_at=(timezone.now() - timedelta(seconds=1)).isoformat())
         response = self.request(
@@ -563,3 +537,24 @@ class HealthEndpointTests(TestCase):
     def test_internal_endpoint_still_requires_service_key(self):
         response = self.client.get('/internal/services/')
         self.assertEqual(response.status_code, 401)
+
+
+class DeliveryCategoryTests(TestCase):
+    def test_delivery_categories_are_available_to_service_filters(self):
+        response = self.client.get(
+            '/internal/categories/',
+            HTTP_X_INTERNAL_KEY='development-internal-key-change-me',
+        )
+        self.assertEqual(response.status_code, 200)
+        categories = {item['id']: item['name'] for item in response.json()['results']}
+        self.assertEqual(categories['restaurants-restauration'], 'Restaurants et restauration')
+        self.assertEqual(categories['courses-supermarches'], 'Courses et supermarchés')
+        self.assertEqual(categories['pharmacies-parapharmacies'], 'Pharmacies et parapharmacies')
+        self.assertEqual(categories['boulangeries-patisseries'], 'Boulangeries et pâtisseries')
+        self.assertEqual(categories['fruits-legumes'], 'Fruits et légumes')
+        self.assertEqual(categories['mode-accessoires'], 'Mode et accessoires')
+        self.assertEqual(categories['electronique-informatique'], 'Électronique et informatique')
+        self.assertEqual(categories['colis-documents'], 'Colis et documents')
+        self.assertEqual(categories['boissons-eau'], 'Boissons et eau')
+        self.assertEqual(categories['cadeaux-fleurs'], 'Cadeaux et fleurs')
+        self.assertEqual(categories['pressing-blanchisserie'], 'Pressing et blanchisserie')

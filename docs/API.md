@@ -4,16 +4,33 @@ Base URL: `/api`
 
 ## Authentication
 
+### `POST /auth/login`
+
+Sign in with email and password. This endpoint does not send an SMS code.
+
+```json
+{
+  "email": "customer@example.com",
+  "password": "strong-password"
+}
+```
+
+Returns a JWT and safe user profile. Unknown emails and incorrect passwords receive the same generic error.
+
 ### `POST /auth/otp/request`
 
 ```json
 {
-  "flow": "login",
-  "email": "customer@example.com"
+  "flow": "register",
+  "email": "provider@example.com",
+  "password": "strong-password",
+  "role": "provider",
+  "name": "Full name",
+  "phone": "+2290123456789"
 }
 ```
 
-For registration, use `flow: "register"` and provide `role`, international-format `phone`, and `name` for providers and enterprises. Customers only need email and phone; their display name is derived from the email. Enterprise registration also requires a phone because all roles receive login codes by SMS.
+For registration, provide `role`, a password of at least eight characters, and an international-format phone. Providers and enterprises must also provide `name`; customer display names are derived from the email. The phone is used only to confirm signup, not for normal sign-in.
 
 The response contains a short-lived `requestId`. If the account exists and has a phone, the gateway sends a six-digit SMS code. Registration does not create an account until that code is verified.
 
@@ -26,7 +43,7 @@ The response contains a short-lived `requestId`. If the account exists and has a
 }
 ```
 
-A successful verification consumes the code and returns a JWT and safe user profile. Codes expire after five minutes, allow at most five attempts, and can only be used once. Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` on the gateway to enable SMS delivery.
+A successful verification consumes the code, creates the account with the chosen password, and returns a JWT and safe user profile. Codes expire after five minutes, allow at most five attempts, and can only be used once. Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` on the gateway to enable signup verification by SMS.
 
 Authenticated requests use `Authorization: Bearer <token>`. After verifying the JWT signature, the gateway reloads the account from PostgreSQL for every protected request and authorizes with its current active state and role. `GET /auth/me` returns that current safe user profile.
 

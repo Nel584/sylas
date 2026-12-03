@@ -9,9 +9,14 @@ interface BookingInput {
   notes?: string;
 }
 
-export type AuthOtpRequestInput =
-  | { flow: 'login'; email: string }
-  | { flow: 'register'; email: string; role: 'customer' | 'provider' | 'enterprise'; name?: string; phone: string };
+export type AuthOtpRequestInput = {
+  flow: 'register';
+  email: string;
+  password: string;
+  role: 'customer' | 'provider' | 'enterprise';
+  name?: string;
+  phone: string;
+};
 
 interface ServiceInput {
   category: string;
@@ -46,6 +51,7 @@ export interface AppContextValue {
   analytics: Analytics | null;
   selectedService: Service | null;
   toast: string | null;
+  login: (input: { email: string; password: string }) => Promise<User>;
   requestAuthOtp: (input: AuthOtpRequestInput) => Promise<{ requestId: string; phoneHint: string | null }>;
   verifyAuthOtp: (requestId: string, code: string) => Promise<User>;
   logout: () => void;

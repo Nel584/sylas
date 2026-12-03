@@ -1,8 +1,6 @@
 from datetime import date, time, timedelta
 import bcrypt
-import os
-import re
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 from core.models import Appointment, Category, Notification, ProviderProfile, Service, User
 
 PASSWORD = 'Password123!'
@@ -14,35 +12,17 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         password_hash = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(rounds=12)).decode()
 
-        def demo_phone(variable):
-            phone = os.getenv(variable, '').strip()
-            if phone and not re.fullmatch(r'\+[1-9]\d{7,14}', phone):
-                raise CommandError(f'{variable} must use international phone format, for example +2290123456789.')
-            return phone
-
-        admin_phone = demo_phone('DEMO_ADMIN_PHONE')
-        provider_phone = demo_phone('DEMO_PROVIDER_PHONE')
-        customer_phone = demo_phone('DEMO_CUSTOMER_PHONE')
         admin, _ = User.objects.update_or_create(
             email='admin@homeserve.local',
-            defaults={
-                'name': 'Sara Malik', 'password_hash': password_hash, 'role': 'admin', 'city': 'Karachi', 'is_active': True,
-                **({'phone': admin_phone} if admin_phone else {}),
-            },
+            defaults={'name': 'Sara Malik', 'password_hash': password_hash, 'role': 'admin', 'city': 'Karachi', 'is_active': True},
         )
         provider, _ = User.objects.update_or_create(
             email='provider@homeserve.local',
-            defaults={
-                'name': 'Hamza Siddiqui', 'password_hash': password_hash, 'role': 'provider', 'city': 'Karachi', 'is_active': True,
-                **({'phone': provider_phone} if provider_phone else {}),
-            },
+            defaults={'name': 'Hamza Siddiqui', 'password_hash': password_hash, 'role': 'provider', 'city': 'Karachi', 'is_active': True},
         )
         customer, _ = User.objects.update_or_create(
             email='customer@homeserve.local',
-            defaults={
-                'name': 'Ayesha Khan', 'password_hash': password_hash, 'role': 'customer', 'city': 'Karachi', 'is_active': True,
-                **({'phone': customer_phone} if customer_phone else {}),
-            },
+            defaults={'name': 'Ayesha Khan', 'password_hash': password_hash, 'role': 'customer', 'city': 'Karachi', 'is_active': True},
         )
         mariam, _ = User.objects.update_or_create(
             email='mariam@homeserve.local',
@@ -90,6 +70,17 @@ class Command(BaseCommand):
             ('appliance', 'Appliance Repair', 'AC, refrigerator and washer repair', 'WashingMachine'),
             ('electrical', 'Electrical', 'Safe diagnostics, fixtures and wiring', 'Zap'),
             ('plumbing', 'Plumbing', 'Leaks, drainage and water systems', 'Droplets'),
+            ('restaurants-restauration', 'Restaurants et restauration', 'Plats préparés, repas et commandes de restaurants', 'Utensils'),
+            ('courses-supermarches', 'Courses et supermarchés', 'Courses du quotidien et produits de supermarché', 'ShoppingBasket'),
+            ('pharmacies-parapharmacies', 'Pharmacies et parapharmacies', 'Médicaments et produits de parapharmacie', 'Pill'),
+            ('boulangeries-patisseries', 'Boulangeries et pâtisseries', 'Pains, viennoiseries, gâteaux et pâtisseries', 'Croissant'),
+            ('fruits-legumes', 'Fruits et légumes', 'Fruits frais, légumes et produits du marché', 'Carrot'),
+            ('mode-accessoires', 'Mode et accessoires', 'Vêtements, chaussures et accessoires', 'Shirt'),
+            ('electronique-informatique', 'Électronique et informatique', 'Appareils électroniques, accessoires et informatique', 'Laptop'),
+            ('colis-documents', 'Colis et documents', 'Transport et livraison de colis et documents', 'Package'),
+            ('boissons-eau', 'Boissons et eau', 'Boissons, eau et commandes de rafraîchissements', 'GlassWater'),
+            ('cadeaux-fleurs', 'Cadeaux et fleurs', 'Bouquets, cadeaux et petites attentions', 'Flower2'),
+            ('pressing-blanchisserie', 'Pressing et blanchisserie', 'Nettoyage, repassage et entretien du linge', 'WashingMachine'),
         ]
         for slug, name, description, icon in category_data:
             Category.objects.update_or_create(id=slug, defaults={'name': name, 'description': description, 'icon': icon, 'is_active': True})
