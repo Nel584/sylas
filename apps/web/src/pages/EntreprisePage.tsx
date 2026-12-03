@@ -95,7 +95,7 @@ export default function EnterprisePage() {
         const result = await apiRequest<Record<string, unknown>>('/enterprise/profile');
         if (active) setProfile(mapEnterpriseProfile(result));
       } catch (reason) {
-        if (active) setError(reason instanceof Error ? reason.message : 'Impossible de charger le profil entreprise.');
+        if (active) setError(reason instanceof Error ? reason.message : 'Impossible de charger le profil de l’entreprise.');
       } finally {
         if (active) setProfileLoading(false);
       }
@@ -135,7 +135,7 @@ export default function EnterprisePage() {
       setProfile(mapEnterpriseProfile(saved));
       showToast('Les informations de votre entreprise ont été enregistrées.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Impossible d’enregistrer le profil entreprise.');
+      setError(reason instanceof Error ? reason.message : 'Impossible d’enregistrer le profil de l’entreprise.');
     } finally {
       setSaving(false);
     }
@@ -260,9 +260,9 @@ export default function EnterprisePage() {
     const highestCount = Math.max(1, ...statusCounts.map((item) => item.count));
     return <div className="enterprise-analytics">
       <div className="enterprise-metrics">
-        <div className="enterprise-metric"><span><PackageCheck /></span><div><small>Livraisons totales</small><strong>{appointments.length}</strong><em>Tous statuts confondus</em></div></div>
+        <div className="enterprise-metric"><span><PackageCheck /></span><div><small>Livraisons totales</small><strong>{appointments.length}</strong><em>Tous les statuts confondus</em></div></div>
         <div className="enterprise-metric"><span><CheckCircle2 /></span><div><small>Taux de réussite</small><strong>{appointments.length ? `${Math.round((completed.length / appointments.length) * 100)}%` : '0%'}</strong><em>{completed.length} livraisons terminées</em></div></div>
-        <div className="enterprise-metric"><span><WalletCards /></span><div><small>Valeur terminée</small><strong>{money(completedValue)}</strong><em>Total des services terminés</em></div></div>
+        <div className="enterprise-metric"><span><WalletCards /></span><div><small>Valeur des livraisons terminées</small><strong>{money(completedValue)}</strong><em>Total des services terminés</em></div></div>
       </div>
       <section className="enterprise-info-card enterprise-status-chart"><h2><BarChart3 /> Répartition des livraisons</h2>{statusCounts.map(({ status, count }) => <div className="enterprise-chart-row" key={status}><span>{statusNames[status]}</span><i><b style={{ width: `${(count / highestCount) * 100}%` }} /></i><strong>{count}</strong></div>)}</section>
     </div>;
@@ -284,7 +284,7 @@ export default function EnterprisePage() {
         <div className="enterprise-heading-date"><CalendarDays size={16} /> {new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
       </div>
       {error && <div className="auth-error enterprise-error" role="alert">{error}</div>}
-      {profileLoading && page !== 'new-delivery' ? <div className="enterprise-info-card enterprise-profile-loading"><Clock3 /> Chargement de votre profil entreprise…</div> : content}
+      {profileLoading && page !== 'new-delivery' ? <div className="enterprise-info-card enterprise-profile-loading"><Clock3 /> Chargement du profil de votre entreprise…</div> : content}
     </div>
   );
 }
