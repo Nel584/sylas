@@ -28,8 +28,8 @@ Set strong, independent values for:
 - `TWILIO_FROM_NUMBER`
 
 Keep Django inaccessible from the public internet. Only the gateway should call `/internal/*`, using `X-Internal-Key` over a private network.
-Configure the Twilio credentials and an SMS-enabled sender on the gateway; OTP sign-in and signup return an explicit error if SMS delivery is not configured. Store these values as secrets, never in the frontend.
-If you use the seeded admin/provider/customer accounts, set `DEMO_ADMIN_PHONE`, `DEMO_PROVIDER_PHONE`, and/or `DEMO_CUSTOMER_PHONE` before running the seed command, and use numbers you can receive SMS on.
+Configure the Twilio credentials and an SMS-enabled sender on the gateway for signup verification. Normal sign-in uses email and password and does not depend on Twilio. Store provider credentials as secrets, never in the frontend.
+Existing accounts created before password-based signup need a one-time password reset; configure SMTP if those users need to reset through email.
 
 ## PaaS topology
 

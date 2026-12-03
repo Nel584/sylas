@@ -9,7 +9,7 @@ HomeServe is a production-style full-stack booking system for customers, service
 - Customer appointment history, server-backed booking, eligible cancellation and recommendations.
 - Provider-owned request queue, enforced status transitions and service publishing.
 - Admin-only marketplace analytics, operational cancellation and CSV export.
-- SMS one-time-code sign-in and role-specific account registration.
+- Email-and-password sign-in, with SMS-confirmed role-specific registration.
 - Express API gateway with JWT, bcrypt, role authorization, rate limits and Socket.IO.
 - Django REST Framework data service with Django ORM and PostgreSQL.
 - Collision-safe provider slots, immutable booking ownership and role-specific transition policies.
@@ -68,7 +68,7 @@ docker compose ps
 | Provider | `provider@homeserve.local` |
 | Customer | `customer@homeserve.local` |
 
-Password-based sign-in is no longer used. Set `DEMO_ADMIN_PHONE`, `DEMO_PROVIDER_PHONE`, and/or `DEMO_CUSTOMER_PHONE` to real, reachable numbers in international format before running `seed_demo`; the code is sent to that number by SMS. New users can register from the site and verify their phone during signup. Configure Twilio on the gateway before testing OTP delivery. Never use example numbers for production accounts.
+Demo accounts use `Password123!`. New accounts must set their password during registration and confirm their phone by SMS. Existing users created before passwords were added must use password recovery once to set a password; ensure SMTP is configured for that flow.
 
 
 ## Authorization model
@@ -83,9 +83,9 @@ Provider withdrawals are requests for manual Mobile Money processing, not automa
 
 The React application hides unauthorized routes, but the Express gateway is the enforcement boundary. Every protected request reloads the active account and current role from PostgreSQL before authorization, so a disabled account or changed role takes effect immediately. Provider IDs, customer IDs, prices and appointment ownership are derived or verified server-side.
 
-## SMS sign-in and signup
+## Sign-in and signup
 
-Sign-in and signup use SMS one-time codes through Twilio; passwords are not requested. Customers provide email and phone at signup; providers provide email, full name, and phone; enterprises provide email, company name, and phone. Every role signs in using email followed by a code sent to the registered phone. Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` in the gateway environment. Codes expire after five minutes, allow five attempts, and can only be used once. If a user loses access to their registered phone, an administrator must update the phone number before they can receive a new code.
+All roles sign in with their email and password; login does not send an SMS. During signup, customers provide email, phone and password; providers provide email, full name, phone and password; enterprises provide email, company name, phone and password. A one-time SMS code confirms the phone before the account is created. Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` in the gateway environment for signup verification. Codes expire after five minutes, allow five attempts, and can only be used once. Existing accounts created before password signup should use password recovery once to set a password.
 
 The contact form sends messages through SMTP to `CONTACT_EMAIL` (default: `Sylas08@outlook.fr`) and uses the sender's address as `Reply-To`. Configure `SMTP_URL` and `EMAIL_FROM` for contact messages. The form confirms success only when the SMTP server accepts the message.
 
@@ -102,9 +102,6 @@ py -m venv .venv
 python -m pip install Django==5.1.5 djangorestframework==3.15.2 django-filter==24.3 bcrypt==4.2.1 whitenoise==6.8.2
 $env:USE_SQLITE = "true"
 $env:INTERNAL_SERVICE_KEY = "development-internal-key-change-me"
-$env:DEMO_ADMIN_PHONE = "replace-with-admin-phone-in-E164-format"
-$env:DEMO_PROVIDER_PHONE = "replace-with-provider-phone-in-E164-format"
-$env:DEMO_CUSTOMER_PHONE = "replace-with-customer-phone-in-E164-format"
 python manage.py migrate
 python manage.py seed_demo
 python manage.py runserver 127.0.0.1:8000
@@ -125,8 +122,6 @@ $env:TWILIO_AUTH_TOKEN = "your-twilio-auth-token"
 $env:TWILIO_FROM_NUMBER = "your-twilio-sms-enabled-number"
 npm run dev
 ```
-
-Replace the example phone values with real numbers you control, in international format (for example `+229…`), before running the seed command.
 
 ### React application
 
