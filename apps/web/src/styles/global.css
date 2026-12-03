@@ -702,7 +702,7 @@ td small { color: #0b56e8; margin-top: 4px; font-size: 9px; }
 .sylas-account-types small { color: #0b56e8; font-size: 11px; }
 .sylas-auth-card .auth-switch { margin-top: 15px; color: #0b56e8; }
 .sylas-auth-card .auth-switch a, .sylas-join-driver a { color: #0b56e8; font-weight: 800; }
-.sylas-forgot-password { margin-top: 8px; text-align: right; font-size: 12px; }
+.sylas-forgot-password { margin: 0; text-align: right; font-size: 12px; }
 .sylas-forgot-password a { color: #0b56e8; font-weight: 700; }
 .auth-optional { color: #0b56e8; font-size: 10px; font-weight: 500; }
 .sylas-join-driver { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 12px 0 0; color: #0b56e8; font-size: 12px; }

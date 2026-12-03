@@ -84,8 +84,8 @@ export default function AuthPage() {
             {isRegister && <label>Ville<select className="sylas-city-select" value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })}><option>Cotonou</option><option>Porto-Novo</option><option>Abomey-Calavi</option><option>Parakou</option></select></label>}
             {error && <div className="auth-error" role="alert">{error}</div>}
             <button className="button primary full large" disabled={loading}>{loading ? 'Veuillez patienter…' : isRegister ? 'Créer mon compte' : 'Se connecter'} <ArrowRight size={18} /></button>
+            {!isRegister && <div className="sylas-forgot-password"><Link to="/mot-de-passe-oublie">Mot de passe oublié ?</Link></div>}
           </form>
-          {!isRegister && <div className="sylas-forgot-password"><Link to="/mot-de-passe-oublie">Mot de passe oublié ?</Link></div>}
           <div className="auth-switch">{isRegister ? 'Vous avez déjà un compte ?' : 'Vous n’avez pas encore de compte ?'} <Link to={isRegister ? '/login' : '/register'}>{isRegister ? 'Se connecter' : <>Rejoindre <BrandName /></>}</Link></div>
           {!isRegister && <p className="sylas-join-driver">Vous souhaitez livrer avec nous ? <Link to="/register?role=provider"><Bike size={15} /> Devenir livreur</Link></p>}
           <details className="sylas-demo-access"><summary>Accès de démonstration</summary><div className="demo-buttons"><button disabled={loading} onClick={() => void loginDemoAs('customer')}>Particulier</button><button disabled={loading} onClick={() => void loginDemoAs('provider')}>Partenaire</button><button disabled={loading} onClick={() => void loginDemoAs('admin')}>Admin</button></div></details>
