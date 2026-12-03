@@ -6,27 +6,44 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { dataService } from '../services/dataService.js';
 import { sendEmail } from '../services/email.js';
+import { sendSms } from '../services/sms.js';
 import { config } from '../config.js';
 import { authenticate } from '../middleware/auth.js';
 
 const router = Router();
-const credentials = z.object({
-  email: z.string().trim().email(),
-  password: z.string().min(8).max(128),
+const otpRequest = z.discriminatedUnion('flow', [
+  z.object({
+    flow: z.literal('login'),
+    email: z.string().trim().email().max(254),
+  }),
+  z.object({
+    flow: z.literal('register'),
+    email: z.string().trim().email().max(254),
+    role: z.enum(['customer', 'provider', 'enterprise']),
+    name: z.string().trim().min(2).max(120).optional(),
+    phone: z.preprocess(
+      (value) => typeof value === 'string' ? value.trim().replace(/[\s()-]/g, '') : value,
+      z.string().regex(/^\+[1-9]\d{7,14}$/),
+    ),
+  }),
+]);
+const otpVerification = z.object({
+  requestId: z.string().uuid(),
+  code: z.string().regex(/^\d{6}$/),
 });
-const loginCredentials = z.object({
-  identifier: z.string().trim().min(1).max(254).optional(),
-  email: z.string().trim().email().optional(),
-  password: z.string().min(8).max(128),
-}).refine((body) => Boolean(body.identifier || body.email), { message: 'Enter an email address or phone number' });
-const registration = credentials.extend({
-  name: z.string().trim().min(2).max(120),
-  phone: z.preprocess(
-    (value) => typeof value === 'string' ? value.trim().replace(/[\s()-]/g, '') || undefined : value,
-    z.string().regex(/^\+[1-9]\d{7,14}$/).optional(),
-  ),
-  role: z.enum(['customer', 'provider', 'enterprise']).default('customer'),
-  city: z.string().trim().min(2).max(80),
+const otpRequestLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Trop de codes demandés. Réessayez dans quelques minutes.' },
+});
+const otpVerificationLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Trop de tentatives. Réessayez dans quelques minutes.' },
 });
 const resetRequestLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -73,54 +90,64 @@ const createToken = (user) => jwt.sign(
   { expiresIn: config.jwtExpiresIn },
 );
 
-router.post('/login', async (req, res, next) => {
+const maskPhone = (phone) => phone ? `${'•'.repeat(Math.max(0, phone.length - 2))}${phone.slice(-2)}` : null;
+
+router.post('/otp/request', otpRequestLimit, async (req, res, next) => {
   try {
-    const body = loginCredentials.parse(req.body);
-    const identifier = (body.identifier ?? body.email).trim();
-    const isEmail = identifier.includes('@');
-    let lookupPath;
-    let lookupValue;
-    if (isEmail) {
-      lookupPath = '/users/by-email/';
-      lookupValue = identifier.toLowerCase();
-    } else {
-      const phone = identifier.replace(/[\s()-]/g, '');
-      if (!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(401).json({ message: 'Identifiant ou mot de passe invalide' });
-      lookupPath = '/users/by-phone/';
-      lookupValue = phone;
+    const body = otpRequest.parse(req.body);
+    if (body.flow === 'register' && body.role !== 'customer' && !body.name) {
+      return res.status(400).json({ message: 'Le nom est requis pour ce type de compte.' });
     }
-    const { data: user } = await dataService.get(lookupPath, {
-      params: { [isEmail ? 'email' : 'phone']: lookupValue },
+    if (!config.twilioAccountSid || !config.twilioAuthToken || !config.twilioFromNumber) {
+      return res.status(503).json({ message: 'L’envoi des SMS n’est pas configuré sur le serveur.' });
+    }
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const challenge = {
+      kind: body.flow,
+      email: body.email.toLowerCase(),
+      code_hash: digestResetValue(code),
+      expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+    };
+
+    if (body.flow === 'register') {
+      challenge.role = body.role;
+      challenge.name = body.name ?? body.email.split('@', 1)[0];
+      challenge.phone = body.phone.replace(/[\s()-]/g, '');
+      challenge.city = 'Cotonou';
+      challenge.password_hash = await bcrypt.hash(randomBytes(32).toString('hex'), 12);
+    }
+
+    const { data } = await dataService.post('/auth-otp-challenges/', challenge);
+    if (data.phone) {
+      await sendSms({
+        to: data.phone,
+        message: `Votre code Sylas est ${code}. Il expire dans 5 minutes. Ne le partagez avec personne.`,
+      });
+    } else if (body.flow === 'register') {
+      return res.status(503).json({ message: 'Aucun numéro de téléphone disponible pour envoyer le code.' });
+    }
+
+    return res.status(202).json({
+      requestId: data.id,
+      phoneHint: maskPhone(data.phone),
+      message: 'Si un compte est associé à cette adresse, un code de vérification a été envoyé par SMS.',
     });
-    if (!user.is_active) return res.status(403).json({ message: 'This account is disabled' });
-
-    const valid = await bcrypt.compare(body.password, user.password_hash);
-    if (!valid) return res.status(401).json({ message: 'Identifiant ou mot de passe invalide' });
-
-    return res.json({ token: createToken(user), user: safeUser(user) });
   } catch (error) {
-    if (error.response?.status === 404) return res.status(401).json({ message: 'Identifiant ou mot de passe invalide' });
     return next(error);
   }
 });
 
-router.post('/register', async (req, res, next) => {
+router.post('/otp/verify', otpVerificationLimit, async (req, res, next) => {
   try {
-    const body = registration.parse(req.body);
-
-    const password_hash = await bcrypt.hash(body.password, 12);
-    const { data: user } = await dataService.post('/users/', {
-      name: body.name,
-      email: body.email.toLowerCase(),
-      phone: body.phone ?? null,
-      role: body.role,
-      city: body.city,
-      password_hash,
-      is_active: true,
+    const body = otpVerification.parse(req.body);
+    const { data } = await dataService.post(`/auth-otp-challenges/${body.requestId}/verify/`, {
+      code_hash: digestResetValue(body.code),
     });
-
-    return res.status(201).json({ token: createToken(user), user: safeUser(user) });
+    return res.json({ token: createToken(data.user), user: safeUser(data.user) });
   } catch (error) {
+    if (error.response?.status === 400 || error.response?.status === 404) {
+      return res.status(400).json({ message: 'Code invalide ou expiré. Vérifiez le code SMS ou demandez-en un nouveau.' });
+    }
     return next(error);
   }
 });

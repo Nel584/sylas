@@ -37,6 +37,25 @@ class PasswordResetChallenge(TimeStampedModel):
     class Meta:
         indexes = [models.Index(fields=['user', 'created_at'])]
 
+class AuthOtpChallenge(TimeStampedModel):
+    KIND_CHOICES = [('login', 'Login'), ('register', 'Register')]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='auth_otp_challenges')
+    email = models.EmailField()
+    name = models.CharField(max_length=120, blank=True)
+    phone = models.CharField(max_length=16, blank=True)
+    role = models.CharField(max_length=20, choices=User.ROLE_CHOICES, default='customer')
+    city = models.CharField(max_length=80, blank=True)
+    password_hash = models.CharField(max_length=255, blank=True)
+    code_hash = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['email', 'created_at']), models.Index(fields=['phone', 'created_at'])]
+
 class Category(TimeStampedModel):
     id = models.SlugField(primary_key=True, max_length=60)
     name = models.CharField(max_length=100)

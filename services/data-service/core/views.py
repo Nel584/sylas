@@ -1,14 +1,14 @@
 import hmac
 from datetime import timedelta
 from decimal import Decimal
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Sum
 from django.http import Http404, JsonResponse
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
-from .models import Appointment, Category, EnterpriseProfile, Notification, PasswordResetChallenge, Service, User, WithdrawalRequest
+from .models import Appointment, AuthOtpChallenge, Category, EnterpriseProfile, Notification, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
 from .serializers import AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, NotificationSerializer, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
 
 def health_view(_request):
@@ -36,6 +36,142 @@ class UserByPhoneView(APIView):
         except User.DoesNotExist as exc:
             raise Http404 from exc
         return Response(InternalUserSerializer(user).data)
+
+class AuthOtpChallengeInput(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=['login', 'register'])
+    email = serializers.EmailField(max_length=254)
+    phone = serializers.RegexField(r'^\+[1-9]\d{7,14}$', required=False)
+    name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    role = serializers.ChoiceField(choices=['customer', 'provider', 'enterprise'], required=False, default='customer')
+    city = serializers.CharField(max_length=80, required=False, default='Cotonou')
+    password_hash = serializers.CharField(min_length=60, max_length=255, required=False, allow_blank=True)
+    code_hash = serializers.RegexField(r'^[0-9a-f]{64}$')
+    expires_at = serializers.DateTimeField()
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+    def validate(self, attrs):
+        if attrs['kind'] == 'login':
+            return attrs
+        role = attrs['role']
+        if not attrs.get('phone'):
+            raise serializers.ValidationError({'phone': 'Un numéro au format international est requis pour recevoir le code SMS.'})
+        if role in ['provider', 'enterprise'] and len(attrs.get('name', '').strip()) < 2:
+            raise serializers.ValidationError({'name': 'Ce champ est requis.'})
+        if not attrs.get('name'):
+            attrs['name'] = attrs['email'].split('@', 1)[0][:120]
+        if not attrs.get('password_hash'):
+            raise serializers.ValidationError({'password_hash': 'Champ requis.'})
+        return attrs
+
+
+class AuthOtpChallengeCreateView(APIView):
+    def post(self, request):
+        body = AuthOtpChallengeInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        values = body.validated_data
+        now = timezone.now()
+        AuthOtpChallenge.objects.filter(created_at__lt=now - timedelta(days=1)).delete()
+
+        user = None
+        phone = ''
+        if values['kind'] == 'login':
+            user = User.objects.filter(email__iexact=values['email'], is_active=True).first()
+            phone = user.phone if user and user.phone else ''
+        else:
+            if User.objects.filter(email__iexact=values['email']).exists():
+                return Response({'message': 'Un compte existe déjà avec cette adresse e-mail.'}, status=status.HTTP_409_CONFLICT)
+            if User.objects.filter(phone=values['phone']).exists():
+                return Response({'message': 'Un compte existe déjà avec ce numéro de téléphone.'}, status=status.HTTP_409_CONFLICT)
+            phone = values['phone']
+
+        recent = AuthOtpChallenge.objects.filter(created_at__gte=now - timedelta(minutes=15))
+        if recent.filter(email__iexact=values['email']).count() >= 3 or (phone and recent.filter(phone=phone).count() >= 3):
+            return Response({'message': 'Trop de codes demandés. Réessayez dans quelques minutes.'}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+        with transaction.atomic():
+            AuthOtpChallenge.objects.filter(
+                email__iexact=values['email'],
+                consumed_at__isnull=True,
+            ).update(consumed_at=now)
+            challenge = AuthOtpChallenge.objects.create(
+                kind=values['kind'],
+                user=user,
+                email=values['email'],
+                phone=phone,
+                name=values.get('name', ''),
+                role=values.get('role', 'customer'),
+                city=values.get('city', 'Cotonou'),
+                password_hash=values.get('password_hash', ''),
+                code_hash=values['code_hash'],
+                expires_at=values['expires_at'],
+            )
+        return Response({'id': str(challenge.id), 'phone': phone}, status=status.HTTP_201_CREATED)
+
+
+class AuthOtpVerifyInput(serializers.Serializer):
+    code_hash = serializers.RegexField(r'^[0-9a-f]{64}$')
+
+
+class AuthOtpChallengeVerifyView(APIView):
+    def post(self, request, challenge_id):
+        body = AuthOtpVerifyInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        with transaction.atomic():
+            try:
+                challenge = AuthOtpChallenge.objects.select_for_update().select_related('user').get(pk=challenge_id)
+            except AuthOtpChallenge.DoesNotExist as exc:
+                raise Http404 from exc
+
+            now = timezone.now()
+            if challenge.consumed_at or challenge.expires_at <= now or challenge.attempts >= 5:
+                return Response({'message': 'Code invalide ou expiré. Demandez un nouveau code.'}, status=status.HTTP_400_BAD_REQUEST)
+            challenge.attempts += 1
+            valid_code = hmac.compare_digest(challenge.code_hash, body.validated_data['code_hash'])
+            if not valid_code:
+                challenge.save(update_fields=['attempts', 'updated_at'])
+                return Response({'message': 'Code invalide ou expiré. Demandez un nouveau code.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            if challenge.kind == 'login':
+                user = challenge.user
+                if user is None or not user.is_active:
+                    challenge.save(update_fields=['attempts', 'updated_at'])
+                    return Response({'message': 'Code invalide ou expiré. Demandez un nouveau code.'}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                try:
+                    with transaction.atomic():
+                        user = User.objects.create(
+                            name=challenge.name,
+                            email=challenge.email,
+                            phone=challenge.phone,
+                            password_hash=challenge.password_hash,
+                            role=challenge.role,
+                            city=challenge.city,
+                            is_active=True,
+                        )
+                        if user.role == 'provider':
+                            ProviderProfile.objects.create(user=user, business_name=user.name, bio='Nouveau prestataire Sylas.')
+                        elif user.role == 'enterprise':
+                            EnterpriseProfile.objects.create(
+                                user=user,
+                                business_name=user.name,
+                                phone=user.phone or '',
+                                email=user.email,
+                                address=user.city,
+                            )
+                except IntegrityError:
+                    challenge.consumed_at = now
+                    challenge.save(update_fields=['attempts', 'consumed_at', 'updated_at'])
+                    return Response(
+                        {'message': 'Un compte existe déjà avec cette adresse e-mail ou ce numéro de téléphone.'},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+
+            challenge.consumed_at = now
+            challenge.save(update_fields=['attempts', 'consumed_at', 'updated_at'])
+            return Response({'user': InternalUserSerializer(user).data})
+
 
 class AdminUserListView(APIView):
     def get(self, request):
