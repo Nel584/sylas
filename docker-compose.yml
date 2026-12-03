@@ -38,7 +38,7 @@ services:
         - -c
         - >-
           import http.client, sys;
-          connection = http.client.HTTPConnection('127.0.0.1', 8000, timeout=3);
+          connection = http.client.HTTPConnection('127.0.0.1', 5173, timeout=3);
           connection.request('GET', '/health/');
           response = connection.getresponse();
           sys.exit(0 if response.status == 200 else 1)
@@ -55,7 +55,7 @@ services:
     environment:
       PORT: 4000
       NODE_ENV: production
-      DATA_SERVICE_URL: http://data-service:8000
+      DATA_SERVICE_URL: http://data-service:5173
       INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: 7d
