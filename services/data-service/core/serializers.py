@@ -1,9 +1,11 @@
 from datetime import date
+from datetime import datetime, timedelta
 from decimal import Decimal
+from django.utils import timezone
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
 import re
-from .models import Appointment, Category, EnterpriseProfile, MobileMoneyPayment, Notification, ProviderProfile, Service, User, WithdrawalRequest
+from .models import AdminRecord, Appointment, AppointmentStatusHistory, Category, EnterpriseProfile, MobileMoneyPayment, Notification, ProviderProfile, Service, User, WithdrawalRequest
 
 
 class ProviderProfileSerializer(serializers.ModelSerializer):
@@ -167,7 +169,10 @@ class MobileMoneyPaymentSerializer(serializers.ModelSerializer):
 
 class AppointmentSerializer(serializers.ModelSerializer):
     payment = serializers.SerializerMethodField()
+    status_history = serializers.SerializerMethodField()
+    is_late = serializers.SerializerMethodField()
     service_title = serializers.CharField(source='service.title', read_only=True)
+    service_duration_minutes = serializers.IntegerField(source='service.duration_minutes', read_only=True)
     customer_name = serializers.CharField(source='customer.name', read_only=True)
     customer_email = serializers.EmailField(source='customer.email', read_only=True)
     provider_email = serializers.EmailField(source='provider.email', read_only=True)
@@ -181,12 +186,12 @@ class AppointmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Appointment
         fields = [
-            'id', 'service_id', 'service_title', 'customer_id', 'customer_name', 'customer_email',
+            'id', 'service_id', 'service_title', 'service_duration_minutes', 'customer_id', 'customer_name', 'customer_email',
             'provider_id', 'provider_name', 'provider_email', 'date', 'time', 'address', 'notes',
             'pickup_contact_name', 'pickup_contact_phone', 'pickup_city', 'pickup_district', 'pickup_address',
             'recipient_name', 'recipient_phone', 'destination_city', 'destination_district',
             'destination_address', 'package_type', 'status', 'amount', 'payment_operator',
-            'payment_phone', 'payment', 'created_at', 'updated_at',
+            'payment_phone', 'payment', 'status_history', 'actual_start_at', 'actual_end_at', 'assigned_vehicle', 'is_late', 'created_at', 'updated_at',
         ]
         read_only_fields = ['amount', 'created_at', 'updated_at']
 
@@ -195,6 +200,20 @@ class AppointmentSerializer(serializers.ModelSerializer):
             return MobileMoneyPaymentSerializer(obj.payment).data
         except MobileMoneyPayment.DoesNotExist:
             return None
+
+    def get_status_history(self, obj):
+        return AppointmentStatusHistorySerializer(obj.status_history.select_related('changed_by'), many=True).data
+
+    def get_is_late(self, obj):
+        if obj.status != 'completed' or not obj.actual_end_at:
+            return None
+        scheduled_end = timezone.make_aware(datetime.combine(obj.date, obj.time)) + timedelta(minutes=obj.service.duration_minutes)
+        return obj.actual_end_at > scheduled_end
+
+    def _status_actor(self):
+        request = self.context.get('request')
+        actor_id = (request.headers.get('X-Status-Actor') or request.headers.get('X-Admin-Actor')) if request else None
+        return User.objects.filter(pk=actor_id).first() if actor_id else None
 
     def get_provider_name(self, obj):
         try:
@@ -266,6 +285,12 @@ class AppointmentSerializer(serializers.ModelSerializer):
                         operator=payment_operator,
                         phone_masked=phone_masked,
                     )
+                AppointmentStatusHistory.objects.create(
+                    appointment=appointment,
+                    status=appointment.status,
+                    changed_by=self._status_actor(),
+                    note='Création de la livraison',
+                )
                 return appointment
         except IntegrityError as exc:
             raise serializers.ValidationError('That provider time slot is no longer available or the pending payment could not be recorded.') from exc
@@ -280,7 +305,143 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'payment_operator', 'payment_phone',
         ):
             validated_data.pop(field, None)
-        return super().update(instance, validated_data)
+        previous_status = instance.status
+        result = super().update(instance, validated_data)
+        if result.status != previous_status:
+            AppointmentStatusHistory.objects.create(
+                appointment=result,
+                status=result.status,
+                changed_by=self._status_actor(),
+            )
+        return result
+
+
+class AppointmentStatusHistorySerializer(serializers.ModelSerializer):
+    changed_by_name = serializers.CharField(source='changed_by.name', read_only=True, default='')
+
+    class Meta:
+        model = AppointmentStatusHistory
+        fields = ['id', 'status', 'changed_at', 'changed_by_name', 'note']
+
+
+class AdminRecordSerializer(serializers.ModelSerializer):
+    appointment_id = serializers.PrimaryKeyRelatedField(source='appointment', queryset=Appointment.objects.all(), required=False, allow_null=True)
+    subject_user_id = serializers.PrimaryKeyRelatedField(source='subject_user', queryset=User.objects.all(), required=False, allow_null=True)
+    subject_user_name = serializers.CharField(source='subject_user.name', read_only=True, default='')
+    appointment_reference = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AdminRecord
+        fields = ['id', 'record_type', 'title', 'data', 'appointment_id', 'subject_user_id', 'subject_user_name', 'appointment_reference', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_appointment_reference(self, obj):
+        return str(obj.appointment_id) if obj.appointment_id else ''
+
+    def validate(self, attrs):
+        record_type = attrs.get('record_type', getattr(self.instance, 'record_type', ''))
+        data = attrs.get('data', getattr(self.instance, 'data', {})) or {}
+        appointment = attrs.get('appointment', getattr(self.instance, 'appointment', None))
+        if record_type in {'incident', 'complaint'} and appointment is None:
+            raise serializers.ValidationError({'appointment_id': 'Reliez cet enregistrement à une livraison.'})
+        subject_user = attrs.get('subject_user', getattr(self.instance, 'subject_user', None))
+        if record_type == 'churn' and subject_user is None:
+            raise serializers.ValidationError({'subject_user_id': 'Reliez le motif de départ au client concerné.'})
+        required_by_type = {
+            'incident': ('kind', 'started_at'),
+            'expense': ('category', 'amount', 'date'),
+            'complaint': ('reason', 'status'),
+            'vehicle': ('registration', 'availability'),
+            'vehicle_maintenance': ('registration', 'date', 'maintenance_type'),
+            'absence': ('category', 'starts_on', 'ends_on'),
+            'compensation': ('category', 'amount', 'date'),
+            'churn': ('reason',),
+            'corrective_action': ('problem', 'action', 'owner', 'due_date', 'metric'),
+            'invoice_payment': ('billed_amount', 'paid_amount', 'date'),
+            'rating': ('rating', 'review_count'),
+        }
+        allowed_by_type = {
+            'incident': {'kind', 'started_at', 'ended_at', 'vehicle', 'consequence', 'cost', 'solution', 'cause', 'cause_confidence'},
+            'expense': {'category', 'amount', 'date', 'description', 'vehicle'},
+            'complaint': {'reason', 'status', 'response', 'resolution_hours', 'refund'},
+            'vehicle': {'registration', 'make_model', 'state', 'availability', 'service_due', 'replacement'},
+            'vehicle_maintenance': {'registration', 'date', 'maintenance_type', 'status', 'cost', 'downtime_days', 'replacement'},
+            'absence': {'category', 'starts_on', 'ends_on'},
+            'compensation': {'category', 'amount', 'date', 'previous_rate', 'new_rate', 'note'},
+            'churn': {'reason', 'details', 'last_order_date'},
+            'corrective_action': {'problem', 'action', 'owner', 'due_date', 'metric', 'status', 'result'},
+            'invoice_payment': {'billed_amount', 'paid_amount', 'date', 'paid_date', 'due_date', 'payment_method', 'reference'},
+            'rating': {'rating', 'review_count', 'comment'},
+        }
+        unknown = set(data) - allowed_by_type.get(record_type, set())
+        if unknown:
+            raise serializers.ValidationError({'data': f"Champs non autorisés pour ce type d’enregistrement : {', '.join(sorted(unknown))}."})
+        missing = [key for key in required_by_type.get(record_type, ()) if data.get(key) in (None, '')]
+        if missing:
+            raise serializers.ValidationError({'data': {key: 'Ce champ est obligatoire.' for key in missing}})
+        if record_type == 'absence':
+            if data.get('starts_on') and data.get('ends_on') and data['starts_on'] > data['ends_on']:
+                raise serializers.ValidationError({'data': 'La date de fin doit être postérieure à la date de début.'})
+            if data.get('category') == 'sante':
+                attrs['title'] = 'Absence santé'
+        amount_fields = {
+            'incident': ('cost',),
+            'expense': ('amount',),
+            'complaint': ('refund',),
+            'vehicle_maintenance': ('cost',),
+            'compensation': ('amount',),
+        }.get(record_type, ())
+        for field in amount_fields:
+            if data.get(field) in (None, ''):
+                continue
+            try:
+                if Decimal(str(data[field])) < 0:
+                    raise serializers.ValidationError({'data': {field: 'Le montant doit être positif ou nul.'}})
+            except Exception as exc:
+                if isinstance(exc, serializers.ValidationError):
+                    raise
+                raise serializers.ValidationError({'data': {field: 'Saisissez un montant valide.'}}) from exc
+        if record_type == 'invoice_payment':
+            try:
+                billed = Decimal(str(data.get('billed_amount', 0)))
+                paid = Decimal(str(data.get('paid_amount', 0)))
+            except Exception as exc:
+                raise serializers.ValidationError({'data': 'Saisissez des montants valides.'}) from exc
+            if billed < 0 or paid < 0 or paid > billed:
+                raise serializers.ValidationError({'data': 'Le montant encaissé doit être compris entre zéro et le montant facturé.'})
+            if paid > 0 and not data.get('paid_date'):
+                raise serializers.ValidationError({'data': {'paid_date': 'La date réelle d’encaissement est obligatoire si un montant a été reçu.'}})
+        if record_type == 'rating':
+            try:
+                rating = Decimal(str(data.get('rating', 0)))
+                review_count = int(data.get('review_count', 0))
+            except Exception as exc:
+                raise serializers.ValidationError({'data': 'Saisissez une note et un nombre d’avis valides.'}) from exc
+            if rating < 1 or rating > 5:
+                raise serializers.ValidationError({'data': {'rating': 'La note doit être comprise entre 1 et 5.'}})
+            if review_count < 0:
+                raise serializers.ValidationError({'data': {'review_count': 'Le nombre d’avis ne peut pas être négatif.'}})
+        return attrs
+
+    def create(self, validated_data):
+        request = self.context.get('request')
+        actor_id = request.headers.get('X-Admin-Actor') if request else None
+        validated_data['created_by'] = User.objects.filter(pk=actor_id, role='admin').first() if actor_id else None
+        return super().create(validated_data)
+
+
+class AdminAppointmentOperationsInput(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0'), required=False, allow_null=True)
+    assigned_vehicle = serializers.CharField(max_length=160, required=False, allow_blank=True)
+    actual_start_at = serializers.DateTimeField(required=False, allow_null=True)
+    actual_end_at = serializers.DateTimeField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        start = attrs.get('actual_start_at')
+        end = attrs.get('actual_end_at')
+        if start and end and end < start:
+            raise serializers.ValidationError({'actual_end_at': 'La fin réelle doit être postérieure au début réel.'})
+        return attrs
 
 class NotificationSerializer(serializers.ModelSerializer):
     class Meta:

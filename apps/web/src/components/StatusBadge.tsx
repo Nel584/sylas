@@ -2,6 +2,7 @@ import type { AppointmentStatus } from '../lib/types';
 import { statusLabel } from '../lib/format';
 
 const customerStatusLabels: Record<AppointmentStatus, string> = {
+  failed: 'Échouée',
   pending: 'En attente d’un livreur',
   confirmed: 'Acceptée',
   in_progress: 'En cours',

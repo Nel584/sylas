@@ -53,6 +53,7 @@ const pageTitles: Record<EnterprisePageName, string> = {
 };
 
 const statusNames: Record<string, string> = {
+  failed: 'Echouee',
   pending: 'En attente',
   confirmed: 'Confirmée',
   in_progress: 'En cours',

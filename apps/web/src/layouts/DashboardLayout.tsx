@@ -1,4 +1,4 @@
-import { BarChart3, Bell, Bike, Building2, CalendarDays, ChartNoAxesCombined, ChevronDown, Clock3, FilePlus2, Home, LifeBuoy, LogOut, MapPin, Menu, PackageCheck, Settings, UserRound, UsersRound, WalletCards, X } from 'lucide-react';
+import { BarChart3, Bell, Bike, Building2, CalendarDays, ChartNoAxesCombined, ChevronDown, ClipboardList, Clock3, FilePlus2, Home, LifeBuoy, LogOut, MapPin, Menu, PackageCheck, Settings, UserRound, UsersRound, WalletCards, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import BrandName from '../components/BrandName';
@@ -61,6 +61,7 @@ export default function DashboardLayout() {
           { to: '/app/admin/tracking', icon: MapPin, label: 'Suivi des livraisons' },
           { to: '/app/admin/payments', icon: WalletCards, label: 'Paiements et factures' },
           { to: '/app/admin/analytics', icon: ChartNoAxesCombined, label: 'Statistiques et rapports' },
+          { to: '/app/admin/operations', icon: ClipboardList, label: 'Incidents et registres' },
         ];
 
   const signOut = () => {

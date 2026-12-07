@@ -50,7 +50,7 @@ const omitPayment = (appointment) => {
 };
 
 const forAppointmentViewer = (user, appointment) => (
-  user.role === 'customer' || user.role === 'enterprise'
+  user.role === 'customer' || user.role === 'enterprise' || user.role === 'admin'
     ? appointment
     : omitPayment(appointment)
 );
@@ -124,7 +124,7 @@ router.post('/', async (req, res, next) => {
       customer_id: req.user.sub,
       provider_id: service.provider,
       address: `${body.destination_address}, ${body.destination_district}, ${body.destination_city}`,
-    });
+    }, { headers: { 'X-Status-Actor': req.user.sub } });
 
     req.app.get('io').to(`user:${service.provider}`).emit('notification', {
       type: 'booking_created',
@@ -146,7 +146,7 @@ router.post('/', async (req, res, next) => {
 
 router.patch('/:id/status', async (req, res, next) => {
   try {
-    const status = z.enum(['confirmed', 'in_progress', 'completion_requested', 'completed', 'cancelled']).parse(req.body.status);
+    const status = z.enum(['confirmed', 'in_progress', 'completion_requested', 'completed', 'failed', 'cancelled']).parse(req.body.status);
     const { data: current } = await dataService.get(`/appointments/${req.params.id}/`);
 
     if (!ownsAppointment(req.user, current)) return res.status(403).json({ message: 'Vous ne pouvez pas modifier cette livraison.' });
@@ -160,7 +160,12 @@ router.patch('/:id/status', async (req, res, next) => {
       return res.status(409).json({ message: 'Vous ne pouvez pas démarrer la livraison avant l’heure prévue.' });
     }
 
-    const { data } = await dataService.patch(`/appointments/${req.params.id}/`, { status });
+    const statusUpdate = { status };
+    if (status === 'in_progress') statusUpdate.actual_start_at = new Date().toISOString();
+    if (status === 'completed' || status === 'completion_requested') statusUpdate.actual_end_at = current.actual_end_at ?? new Date().toISOString();
+    const { data } = await dataService.patch(`/appointments/${req.params.id}/`, statusUpdate, {
+      headers: { 'X-Status-Actor': req.user.sub },
+    });
     const io = req.app.get('io');
     io.to(`user:${current.customer_id}`).emit('notification', { type: 'booking_status', appointment: data });
     io.to(`user:${current.provider_id}`).emit('notification', { type: 'booking_status', appointment: omitPayment(data) });
@@ -170,6 +175,7 @@ router.patch('/:id/status', async (req, res, next) => {
       in_progress: 'en cours',
       completion_requested: 'en attente de confirmation',
       completed: 'terminée',
+      failed: 'échouée',
       cancelled: 'annulée',
     };
     const statusLabel = statusLabels[status];
