@@ -7,8 +7,71 @@ import { sendEmail } from '../services/email.js';
 const router = Router();
 router.use(authenticate, authorize('admin'));
 
-router.get('/analytics', async (_req, res, next) => {
-  try { const { data } = await dataService.get('/analytics/'); res.json(data); }
+const adminRecordSchema = z.object({
+  record_type: z.enum(['incident', 'expense', 'complaint', 'vehicle', 'vehicle_maintenance', 'absence', 'compensation', 'churn', 'corrective_action', 'invoice_payment', 'rating']),
+  title: z.string().trim().min(2).max(180),
+  data: z.record(z.string(), z.unknown()),
+  appointment_id: z.string().uuid().nullable().optional(),
+  subject_user_id: z.string().uuid().nullable().optional(),
+});
+
+router.get('/records', async (req, res, next) => {
+  try {
+    const params = {};
+    for (const key of ['type', 'appointment_id', 'subject_user_id']) {
+      if (typeof req.query[key] === 'string') params[key] = req.query[key];
+    }
+    const { data } = await dataService.get('/admin/records/', { params });
+    return res.json(data);
+  } catch (error) { return next(error); }
+});
+
+router.post('/records', async (req, res, next) => {
+  try {
+    const body = adminRecordSchema.parse(req.body);
+    const { data } = await dataService.post('/admin/records/', body, { headers: { 'X-Admin-Actor': req.user.sub } });
+    return res.status(201).json(data);
+  } catch (error) { return next(error); }
+});
+
+router.patch('/records/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const body = adminRecordSchema.partial().parse(req.body);
+    const { data } = await dataService.patch(`/admin/records/${id}/`, body, { headers: { 'X-Admin-Actor': req.user.sub } });
+    return res.json(data);
+  } catch (error) { return next(error); }
+});
+
+router.delete('/records/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    await dataService.delete(`/admin/records/${id}/`);
+    return res.status(204).end();
+  } catch (error) { return next(error); }
+});
+
+router.patch('/appointments/:id/operations', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const body = z.object({
+      amount: z.number().nonnegative().nullable().optional(),
+      assigned_vehicle: z.string().trim().max(160).optional(),
+      actual_start_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
+      actual_end_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
+    }).partial().parse(req.body);
+    const { data } = await dataService.patch(`/admin/appointments/${id}/operations/`, body, { headers: { 'X-Admin-Actor': req.user.sub } });
+    return res.json(data);
+  } catch (error) { return next(error); }
+});
+
+router.get('/analytics', async (req, res, next) => {
+  try {
+    const params = {};
+    for (const key of ['from', 'to']) if (typeof req.query[key] === 'string') params[key] = req.query[key];
+    const { data } = await dataService.get('/analytics/', { params });
+    res.json(data);
+  }
   catch (error) { next(error); }
 });
 
@@ -99,7 +162,7 @@ router.post('/appointments', async (req, res, next) => {
       time: body.time,
       address: body.address,
       notes: body.notes,
-    });
+    }, { headers: { 'X-Admin-Actor': req.user.sub } });
 
     const io = req.app.get('io');
     const notification = { type: 'booking_created', appointment: data };

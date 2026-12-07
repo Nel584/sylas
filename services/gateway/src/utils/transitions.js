@@ -1,9 +1,10 @@
 export const allowedTransitions = {
-  pending: ['confirmed', 'cancelled'],
-  confirmed: ['in_progress', 'cancelled'],
-  in_progress: ['completion_requested'],
-  completion_requested: ['completed'],
+  pending: ['confirmed', 'cancelled', 'failed'],
+  confirmed: ['in_progress', 'cancelled', 'failed'],
+  in_progress: ['completion_requested', 'failed'],
+  completion_requested: ['completed', 'failed'],
   completed: [],
+  failed: [],
   cancelled: [],
 };
 
@@ -25,11 +26,12 @@ const roleTransitions = {
     cancelled: [],
   },
   admin: {
-    pending: ['confirmed', 'cancelled'],
-    confirmed: ['cancelled'],
-    in_progress: [],
-    completion_requested: ['completed'],
+    pending: ['confirmed', 'cancelled', 'failed'],
+    confirmed: ['cancelled', 'failed'],
+    in_progress: ['failed'],
+    completion_requested: ['completed', 'failed'],
     completed: [],
+    failed: [],
     cancelled: [],
   },
 };

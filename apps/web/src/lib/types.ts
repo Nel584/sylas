@@ -1,5 +1,5 @@
 export type Role = 'customer' | 'provider' | 'enterprise' | 'admin';
-export type AppointmentStatus = 'pending' | 'confirmed' | 'in_progress' | 'completion_requested' | 'completed' | 'cancelled';
+export type AppointmentStatus = 'pending' | 'confirmed' | 'in_progress' | 'completion_requested' | 'completed' | 'failed' | 'cancelled';
 export type WithdrawalStatus = 'pending' | 'paid' | 'rejected';
 export type MobileMoneyOperator = 'mtn' | 'moov' | 'celtiis';
 export type MobileMoneyPaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
@@ -65,6 +65,7 @@ export interface Appointment {
   id: string;
   serviceId: string;
   serviceTitle: string;
+  serviceDurationMinutes: number;
   providerId: string;
   provider: string;
   customerId: string;
@@ -73,6 +74,7 @@ export interface Appointment {
   providerEmail: string;
   date: string;
   time: string;
+  createdAt: string;
   status: AppointmentStatus;
   address: string;
   notes: string;
@@ -88,6 +90,12 @@ export interface Appointment {
   destinationAddress: string;
   packageType: PackageType | '';
   amount: number | null;
+  actualStartAt: string | null;
+  actualEndAt: string | null;
+  assignedVehicle: string;
+  isLate: boolean | null;
+  payment: { amount: number; status: MobileMoneyPaymentStatus; reference: string; createdAt: string } | null;
+  statusHistory: Array<{ id: string; status: AppointmentStatus; changedAt: string; changedByName: string; note: string }>;
 }
 
 export interface MobileMoneyPayment {
@@ -150,6 +158,8 @@ export interface AdminAssignedDriver {
   name: string;
   phone: string | null;
   city: string;
+  rating: number | null;
+  reviewCount: number;
   deliveries: Appointment[];
 }
 
@@ -164,4 +174,19 @@ export interface AdminServiceOnlyDriver {
 export interface AdminDriverAssignments {
   assignedDrivers: AdminAssignedDriver[];
   serviceOnlyDrivers: AdminServiceOnlyDriver[];
+}
+
+export type AdminRecordType = 'incident' | 'expense' | 'complaint' | 'vehicle' | 'vehicle_maintenance' | 'absence' | 'compensation' | 'churn' | 'corrective_action' | 'invoice_payment' | 'rating';
+
+export interface AdminRecord {
+  id: string;
+  record_type: AdminRecordType;
+  title: string;
+  data: Record<string, string | number | boolean | null>;
+  appointment_id: string | null;
+  subject_user_id: string | null;
+  subject_user_name: string;
+  appointment_reference: string;
+  created_at: string;
+  updated_at: string;
 }

@@ -16,61 +16,44 @@ export interface DeliveryTariffCity {
   communes: DeliveryTariffDestination[];
 }
 
-const cotonouNeighborhood = (
-  id: string,
-  name: string,
-  standard: number | null = null,
-  express: number | null = null,
-  scheduled: number | null = null,
-  locality = 'Cotonou',
-): DeliveryTariffDestination => ({
+const destination = (id: string, name: string, locality: string, standard: number | null = null): DeliveryTariffDestination => ({
   id,
   name,
   locality,
-  prices: { standard, express, scheduled },
+  prices: { standard, express: null, scheduled: null },
 });
 
-export const deliveryTariffOrigins = ['Cotonou', 'Porto-Novo', 'Abomey-Calavi', 'Parakou'] as const;
+export const deliveryTariffOrigins = ['Cotonou', 'Abomey-Calavi'] as const;
 
 export const deliveryTariffsByCity: Record<string, DeliveryTariffCity> = {
   Cotonou: {
     neighborhoods: [
-      cotonouNeighborhood('agla', 'Agla', 1500, 2000, 1000),
-      cotonouNeighborhood('akpakpa', 'Akpakpa'),
-      cotonouNeighborhood('avotrou', 'Avotrou'),
-      cotonouNeighborhood('cadjehoun', 'Cadjèhoun', 1000, 1500, 800, 'Même quartier'),
-      cotonouNeighborhood('dantokpa', 'Dantokpa'),
-      cotonouNeighborhood('donaten', 'Donaten'),
-      cotonouNeighborhood('fidjrosse', 'Fidjrossè', 1500, 2000, 1000),
-      cotonouNeighborhood('ganhi', 'Ganhi'),
-      cotonouNeighborhood('gbegamey', 'Gbégamey', 1500, 2000, 1000),
-      cotonouNeighborhood('gbeto', 'Gbêto', 1500, 2000, 1000),
-      cotonouNeighborhood('haie-vive', 'Haie Vive', 1500, 2000, 1000),
-      cotonouNeighborhood('houeyiho', 'Houéyiho', 1500, 2000, 1000),
-      cotonouNeighborhood('menontin', 'Mènontin'),
-      cotonouNeighborhood('missebo', 'Missèbo'),
-      cotonouNeighborhood('sainte-rita', 'Sainte-Rita'),
-      cotonouNeighborhood('tokplegbe', 'Tokplégbé'),
-      cotonouNeighborhood('vossa', 'Vossa'),
-      cotonouNeighborhood('yenawa', 'Yénawa'),
-      cotonouNeighborhood('zogbo', 'Zogbo'),
+      destination('agla', 'Agla', 'Cotonou', 1500),
+      destination('cadjehoun', 'Cadjèhoun', 'Cotonou', 1000),
+      destination('dantokpa', 'Dantokpa', 'Cotonou'),
+      destination('fidjrosse', 'Fidjrossè', 'Cotonou', 1500),
+      destination('ganhi', 'Ganhi', 'Cotonou'),
+      destination('gbegamey', 'Gbégamey', 'Cotonou', 1500),
+      destination('gbeto', 'Gbèto', 'Cotonou', 1500),
+      destination('haie-vive', 'Haie Vive', 'Cotonou', 1500),
+      destination('houeyiho', 'Houéyiho', 'Cotonou', 1500),
+      destination('menontin', 'Mènontin', 'Cotonou'),
+      destination('sainte-rita', 'Sainte-Rita', 'Cotonou'),
+      destination('zogbo', 'Zogbo', 'Cotonou'),
     ],
-    communes: [
-      {
-        id: 'akassato',
-        name: 'Akassato',
-        locality: 'Abomey-Calavi',
-        prices: { standard: 2000, express: 2500, scheduled: 1500 },
-      },
-      {
-        id: 'abomey-calavi',
-        name: 'Abomey-Calavi',
-        locality: 'Commune',
-        prices: { standard: 2000, express: 2500, scheduled: 1500 },
-      },
-    ],
+    communes: [],
   },
-  'Porto-Novo': { neighborhoods: [], communes: [] },
-  'Abomey-Calavi': { neighborhoods: [], communes: [] },
-  Parakou: { neighborhoods: [], communes: [] },
+  'Abomey-Calavi': {
+    neighborhoods: [
+      destination('atrokpodji', 'Atrokpocodji', 'Abomey-Calavi'),
+      destination('cocotomey', 'Cocotomey', 'Abomey-Calavi'),
+      destination('godomey', 'Godomey', 'Abomey-Calavi'),
+      destination('tankpe', 'Tankpè', 'Abomey-Calavi'),
+      destination('togoudou', 'Togoudou', 'Abomey-Calavi'),
+      destination('tokpa-zoungo', 'Tokpa-Zoungo', 'Abomey-Calavi'),
+      destination('zinvie', 'Zinvié', 'Abomey-Calavi'),
+      destination('zogbadje', 'Zogbadjè', 'Abomey-Calavi'),
+    ],
+    communes: [],
+  },
 };

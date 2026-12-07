@@ -7,7 +7,7 @@ import { mobileMoneyStatusLabels } from '../lib/paymentOptions';
 import { useApp } from '../lib/useApp';
 import type { Appointment, AppointmentStatus } from '../lib/types';
 
-const tabs: Array<'all' | AppointmentStatus> = ['all', 'pending', 'confirmed', 'in_progress', 'completion_requested', 'completed', 'cancelled'];
+const tabs: Array<'all' | AppointmentStatus> = ['all', 'pending', 'confirmed', 'in_progress', 'completion_requested', 'completed', 'failed', 'cancelled'];
 
 export default function AppointmentsPage() {
   const { appointments, payments, updateAppointment, loading } = useApp();

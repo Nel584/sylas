@@ -21,7 +21,7 @@ export default function HomePage() {
               <span><Headphones size={18} /> Assistance 24/7</span>
             </div>
           </div>
-          <img className="sylas-home-courier" src="/images/sylas-home-courier.png" alt="Livreur Sylas prêt à prendre la route" />
+          <img className="sylas-home-courier" src="/images/sylas-home-hero.png" alt="Livreur Sylas à moto en ville" />
         </div>
       </section>
 
@@ -29,7 +29,7 @@ export default function HomePage() {
         <div className="container sylas-order-banner-inner">
           <PackageCheck size={46} />
           <div><h2>Commandez dès maintenant !</h2><p>Avec <BrandName />, vos livraisons sont entre de bonnes mains.</p></div>
-          <Link className="button primary large" to="/tarifs#tarifs-services">Commander maintenant <ArrowRight size={18} /></Link>
+              <Link className="button primary large" to="/tarifs#tarifs">Commander maintenant <ArrowRight size={18} /></Link>
         </div>
       </section>
 

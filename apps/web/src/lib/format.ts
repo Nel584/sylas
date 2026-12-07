@@ -29,6 +29,7 @@ export const packageTypeLabel = (packageType: PackageType | '') => packageType
 export const prettyDate = (date: string) => format(parseISO(date), 'EEE d MMM yyyy', { locale: fr });
 
 const appointmentStatusLabels: Record<string, string> = {
+  failed: 'Échouée',
   pending: 'En attente',
   confirmed: 'Confirmée',
   in_progress: 'En cours',

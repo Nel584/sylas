@@ -1,6 +1,6 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
-from core.views import AdminDriverAssignmentsView, AdminUserDeleteAllView, AdminUserDeleteView, AdminUserListView, AdminUserStatusView, AnalyticsView, AppointmentViewSet, AuthOtpChallengeCreateView, AuthOtpChallengeVerifyView, CategoryViewSet, CustomerPaymentListView, EnterpriseProfileView, NotificationViewSet, PasswordResetCompleteView, PasswordResetRequestView, PasswordResetVerifyView, ProviderEarningsView, ServiceViewSet, UserByEmailView, UserByPhoneView, UserViewSet, WithdrawalRequestListCreateView, WithdrawalRequestReviewView, health_view
+from core.views import AdminAppointmentOperationsView, AdminDriverAssignmentsView, AdminRecordDetailView, AdminRecordListCreateView, AdminUserDeleteAllView, AdminUserDeleteView, AdminUserListView, AdminUserStatusView, AnalyticsView, AppointmentViewSet, AuthOtpChallengeCreateView, AuthOtpChallengeVerifyView, CategoryViewSet, CustomerPaymentListView, EnterpriseProfileView, NotificationViewSet, PasswordResetCompleteView, PasswordResetRequestView, PasswordResetVerifyView, ProviderEarningsView, ServiceViewSet, UserByEmailView, UserByPhoneView, UserViewSet, WithdrawalRequestListCreateView, WithdrawalRequestReviewView, health_view
 
 router = DefaultRouter()
 router.register('users', UserViewSet)
@@ -17,6 +17,9 @@ urlpatterns = [
     path('internal/auth-otp-challenges/<uuid:challenge_id>/verify/', AuthOtpChallengeVerifyView.as_view()),
     path('internal/admin/users/', AdminUserListView.as_view()),
     path('internal/admin/drivers/', AdminDriverAssignmentsView.as_view()),
+    path('internal/admin/records/', AdminRecordListCreateView.as_view()),
+    path('internal/admin/records/<uuid:record_id>/', AdminRecordDetailView.as_view()),
+    path('internal/admin/appointments/<uuid:appointment_id>/operations/', AdminAppointmentOperationsView.as_view()),
     path('internal/admin/users/delete-all/', AdminUserDeleteAllView.as_view()),
     path('internal/admin/users/<uuid:user_id>/status/', AdminUserStatusView.as_view()),
     path('internal/admin/users/<uuid:user_id>/', AdminUserDeleteView.as_view()),
