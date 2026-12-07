@@ -126,7 +126,13 @@ class Service(TimeStampedModel):
         ordering = ['-created_at']
 
 class Appointment(TimeStampedModel):
-    STATUS_CHOICES = [('pending','Pending'),('confirmed','Confirmed'),('in_progress','In progress'),('completion_requested','Completion requested'),('completed','Completed'),('cancelled','Cancelled')]
+    STATUS_CHOICES = [('pending','Pending'),('confirmed','Confirmed'),('in_progress','In progress'),('completion_requested','Completion requested'),('completed','Completed'),('failed','Failed'),('cancelled','Cancelled')]
+    PACKAGE_TYPE_CHOICES = [
+        ('document', 'Document'),
+        ('small', 'Petit colis'),
+        ('medium', 'Colis moyen'),
+        ('large', 'Colis volumineux'),
+    ]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     service = models.ForeignKey(Service, on_delete=models.PROTECT, related_name='appointments')
     customer = models.ForeignKey(User, on_delete=models.PROTECT, related_name='customer_appointments')
@@ -135,14 +141,85 @@ class Appointment(TimeStampedModel):
     time = models.TimeField()
     address = models.TextField()
     notes = models.TextField(blank=True)
+    pickup_contact_name = models.CharField(max_length=120, blank=True)
+    pickup_contact_phone = models.CharField(max_length=20, blank=True)
+    pickup_city = models.CharField(max_length=100, blank=True)
+    pickup_district = models.CharField(max_length=120, blank=True)
+    pickup_address = models.CharField(max_length=500, blank=True)
+    recipient_name = models.CharField(max_length=120, blank=True)
+    recipient_phone = models.CharField(max_length=20, blank=True)
+    destination_city = models.CharField(max_length=100, blank=True)
+    destination_district = models.CharField(max_length=120, blank=True)
+    destination_address = models.CharField(max_length=500, blank=True)
+    package_type = models.CharField(max_length=12, choices=PACKAGE_TYPE_CHOICES, blank=True)
+    actual_start_at = models.DateTimeField(null=True, blank=True)
+    actual_end_at = models.DateTimeField(null=True, blank=True)
+    assigned_vehicle = models.CharField(max_length=160, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
-    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     class Meta:
         ordering = ['-date', '-time']
         constraints = [
             models.UniqueConstraint(fields=['provider', 'date', 'time'], condition=~Q(status='cancelled'), name='unique_active_provider_slot')
         ]
+
+class AppointmentStatusHistory(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    appointment = models.ForeignKey(Appointment, on_delete=models.CASCADE, related_name='status_history')
+    status = models.CharField(max_length=24, choices=Appointment.STATUS_CHOICES)
+    changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='appointment_status_changes')
+    changed_at = models.DateTimeField(auto_now_add=True)
+    note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ['changed_at', 'id']
+
+class AdminRecord(TimeStampedModel):
+    RECORD_TYPES = [
+        ('incident', 'Incident'), ('expense', 'Dépense'), ('complaint', 'Plainte'),
+        ('vehicle', 'Véhicule'), ('vehicle_maintenance', 'Entretien véhicule'), ('absence', 'Absence'), ('compensation', 'Rémunération'),
+        ('churn', 'Départ client'), ('corrective_action', 'Action corrective'),
+        ('invoice_payment', 'Facturation / encaissement'), ('rating', 'Évaluation'),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    record_type = models.CharField(max_length=32, choices=RECORD_TYPES, db_index=True)
+    title = models.CharField(max_length=180)
+    data = models.JSONField(default=dict, blank=True)
+    appointment = models.ForeignKey(Appointment, null=True, blank=True, on_delete=models.SET_NULL, related_name='admin_records')
+    subject_user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='admin_records')
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='created_admin_records')
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['record_type', 'created_at'])]
+
+def generate_mobile_money_reference():
+    return f'SYL-{uuid.uuid4().hex[:12].upper()}'
+
+class MobileMoneyPayment(TimeStampedModel):
+    OPERATOR_CHOICES = [
+        ('mtn', 'MTN Mobile Money'),
+        ('moov', 'Moov Money'),
+        ('celtiis', 'Celtiis'),
+    ]
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('paid', 'Paid'),
+        ('failed', 'Failed'),
+        ('refunded', 'Refunded'),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    appointment = models.OneToOneField(Appointment, on_delete=models.CASCADE, related_name='payment')
+    reference = models.CharField(max_length=16, unique=True, default=generate_mobile_money_reference)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    operator = models.CharField(max_length=12, choices=OPERATOR_CHOICES)
+    phone_masked = models.CharField(max_length=20)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='pending')
+    receipt_url = models.URLField(blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
 
 class Notification(TimeStampedModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

@@ -12,8 +12,15 @@ const accounts = {
   [providerId]: { id: providerId, role: 'provider', name: 'Provider', email: 'provider@example.com', is_active: true, token_version: 0 },
 };
 let statusUpdates = 0;
+let userDeletions = 0;
+let allUserDeletions = 0;
 let withdrawalReviews = 0;
+let driverListRequests = 0;
 const withdrawalScopes = [];
+const driverAssignments = {
+  assigned_drivers: [{ id: providerId, name: 'Provider', phone: null, city: 'Cotonou', deliveries: [] }],
+  service_only_drivers: [],
+};
 
 process.env.DATA_SERVICE_URL = 'http://127.0.0.1:0';
 process.env.INTERNAL_SERVICE_KEY = 'route-test-internal-key';
@@ -24,9 +31,21 @@ const dataApp = express();
 dataApp.use(express.json());
 dataApp.get('/internal/users/:id/', (req, res) => res.json(accounts[req.params.id] ?? {}));
 dataApp.get('/internal/admin/users/', (_req, res) => res.json([]));
+dataApp.get('/internal/admin/drivers/', (_req, res) => {
+  driverListRequests += 1;
+  return res.json(driverAssignments);
+});
 dataApp.patch('/internal/admin/users/:id/status/', (req, res) => {
   statusUpdates += 1;
   return res.json({ ...accounts[req.params.id], is_active: req.body.is_active });
+});
+dataApp.delete('/internal/admin/users/delete-all/', (_req, res) => {
+  allUserDeletions += 1;
+  return res.json({ deleted_count: 2 });
+});
+dataApp.delete('/internal/admin/users/:id/', (_req, res) => {
+  userDeletions += 1;
+  return res.status(204).end();
 });
 dataApp.get('/internal/withdrawals/', (req, res) => {
   withdrawalScopes.push(req.query.provider_id ?? 'all');
@@ -98,6 +117,46 @@ test('only admins can change account status or process provider withdrawals', as
   });
   assert.equal(adminReview.status, 200);
   assert.equal(withdrawalReviews, 1);
+});
+
+test('only admins can retrieve driver assignments', async () => {
+  const providerResponse = await request('/api/admin/drivers', providerId);
+  assert.equal(providerResponse.status, 403);
+  assert.equal(driverListRequests, 0);
+
+  const adminResponse = await request('/api/admin/drivers', adminId);
+  assert.equal(adminResponse.status, 200);
+  assert.deepEqual(await adminResponse.json(), driverAssignments);
+  assert.equal(driverListRequests, 1);
+});
+
+test('only admins can permanently delete user accounts', async () => {
+  const providerDelete = await request(`/api/admin/users/${providerId}`, providerId, {
+    method: 'DELETE',
+  });
+  assert.equal(providerDelete.status, 403);
+  assert.equal(userDeletions, 0);
+
+  const adminDelete = await request(`/api/admin/users/${providerId}`, adminId, {
+    method: 'DELETE',
+  });
+  assert.equal(adminDelete.status, 204);
+  assert.equal(userDeletions, 1);
+});
+
+test('only admins can permanently delete all non-admin accounts', async () => {
+  const providerDelete = await request('/api/admin/users/delete-all', providerId, {
+    method: 'DELETE',
+  });
+  assert.equal(providerDelete.status, 403);
+  assert.equal(allUserDeletions, 0);
+
+  const adminDelete = await request('/api/admin/users/delete-all', adminId, {
+    method: 'DELETE',
+  });
+  assert.equal(adminDelete.status, 200);
+  assert.deepEqual(await adminDelete.json(), { deleted_count: 2 });
+  assert.equal(allUserDeletions, 1);
 });
 
 test('providers are scoped to their withdrawals while admins can list all requests', async () => {

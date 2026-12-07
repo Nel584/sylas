@@ -1,4 +1,4 @@
-import type { AdminUser, Analytics, Appointment, Category, EnterpriseProfile, Service, User, WithdrawalRequest } from './types';
+import type { AdminDriverAssignments, AdminUser, Analytics, Appointment, Category, EnterpriseProfile, MobileMoneyPayment, Service, User, WithdrawalRequest } from './types';
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api';
 const fallbackImage = 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=1200&q=80';
@@ -15,8 +15,12 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   });
 
   if (!response.ok) {
-    const payload = await response.json().catch(() => ({ message: 'Une erreur inattendue est survenue.' }));
-    throw new Error(payload.message ?? 'La requête a échoué.');
+    const payload = await response.json().catch(() => ({ message: '' }));
+    const serverMessage = typeof payload.message === 'string' ? payload.message : '';
+    const message = /<!doctype\s+html|<html\b|<head\b/i.test(serverMessage)
+      ? `Le serveur rencontre une erreur (${response.status}). Réessayez dans quelques instants.`
+      : serverMessage || 'Une erreur inattendue est survenue.';
+    throw new Error(message);
   }
 
   if (response.status === 204) return undefined as T;
@@ -137,11 +141,58 @@ export function mapAdminUser(raw: Record<string, unknown>): AdminUser {
   };
 }
 
+export function mapAdminDriverAssignments(raw: Record<string, unknown>): AdminDriverAssignments {
+  if (!Array.isArray(raw.assigned_drivers) || !Array.isArray(raw.service_only_drivers)) {
+    throw new Error('Les données des livreurs reçues sont incomplètes.');
+  }
+
+  const assignedDrivers = raw.assigned_drivers.map((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Une affectation de livreur reçue est invalide.');
+    }
+    const driver = value as Record<string, unknown>;
+    if (!Array.isArray(driver.deliveries)) {
+      throw new Error('La liste des livraisons affectées est invalide.');
+    }
+    return {
+      id: String(driver.id),
+      name: String(driver.name),
+      phone: driver.phone ? String(driver.phone) : null,
+      city: String(driver.city ?? ''),
+      rating: driver.rating == null || driver.rating === '' ? null : Number(driver.rating),
+      reviewCount: Number(driver.review_count ?? 0),
+      deliveries: driver.deliveries.map((delivery) => {
+        if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
+          throw new Error('Une livraison affectée reçue est invalide.');
+        }
+        return mapAppointment(delivery as Record<string, unknown>);
+      }),
+    };
+  });
+
+  const serviceOnlyDrivers = raw.service_only_drivers.map((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Un profil de livreur reçu est invalide.');
+    }
+    const driver = value as Record<string, unknown>;
+    return {
+      id: String(driver.id),
+      name: String(driver.name),
+      phone: driver.phone ? String(driver.phone) : null,
+      city: String(driver.city ?? ''),
+      serviceCount: Number(driver.service_count),
+    };
+  });
+
+  return { assignedDrivers, serviceOnlyDrivers };
+}
+
 export function mapAppointment(raw: Record<string, unknown>): Appointment {
   return {
     id: String(raw.id),
     serviceId: String(raw.service_id),
     serviceTitle: String(raw.service_title),
+    serviceDurationMinutes: Number(raw.service_duration_minutes ?? 0),
     providerId: String(raw.provider_id),
     provider: String(raw.provider_name),
     customerId: String(raw.customer_id),
@@ -150,10 +201,53 @@ export function mapAppointment(raw: Record<string, unknown>): Appointment {
     providerEmail: String(raw.provider_email ?? ''),
     date: String(raw.date),
     time: String(raw.time).slice(0, 5),
+    createdAt: String(raw.created_at ?? ''),
     status: raw.status as Appointment['status'],
     address: String(raw.address),
     notes: String(raw.notes ?? ''),
+    pickupContactName: String(raw.pickup_contact_name ?? ''),
+    pickupContactPhone: String(raw.pickup_contact_phone ?? ''),
+    pickupCity: String(raw.pickup_city ?? ''),
+    pickupDistrict: String(raw.pickup_district ?? ''),
+    pickupAddress: String(raw.pickup_address ?? ''),
+    recipientName: String(raw.recipient_name ?? ''),
+    recipientPhone: String(raw.recipient_phone ?? ''),
+    destinationCity: String(raw.destination_city ?? ''),
+    destinationDistrict: String(raw.destination_district ?? ''),
+    destinationAddress: String(raw.destination_address ?? ''),
+    packageType: (raw.package_type ?? '') as Appointment['packageType'],
+    amount: raw.amount == null ? null : Number(raw.amount),
+    actualStartAt: raw.actual_start_at ? String(raw.actual_start_at) : null,
+    actualEndAt: raw.actual_end_at ? String(raw.actual_end_at) : null,
+    assignedVehicle: String(raw.assigned_vehicle ?? ''),
+    isLate: raw.is_late == null ? null : Boolean(raw.is_late),
+    payment: raw.payment ? {
+      amount: Number((raw.payment as Record<string, unknown>).amount ?? 0),
+      status: (raw.payment as Record<string, unknown>).status as MobileMoneyPayment['status'],
+      reference: String((raw.payment as Record<string, unknown>).reference ?? ''),
+      createdAt: String((raw.payment as Record<string, unknown>).created_at ?? ''),
+    } : null,
+    statusHistory: ((raw.status_history ?? []) as Array<Record<string, unknown>>).map((item) => ({
+      id: String(item.id), status: item.status as Appointment['status'], changedAt: String(item.changed_at),
+      changedByName: String(item.changed_by_name ?? ''), note: String(item.note ?? ''),
+    })),
+  };
+}
+
+export function mapMobileMoneyPayment(raw: Record<string, unknown>): MobileMoneyPayment {
+  return {
+    id: String(raw.id),
+    reference: String(raw.reference),
+    appointmentId: String(raw.appointment_id),
+    deliveryTitle: String(raw.delivery_title ?? 'Livraison Sylas'),
+    appointmentDate: String(raw.appointment_date ?? ''),
+    appointmentStatus: raw.appointment_status as MobileMoneyPayment['appointmentStatus'],
     amount: Number(raw.amount),
+    operator: raw.operator as MobileMoneyPayment['operator'],
+    phoneMasked: String(raw.phone_masked),
+    status: raw.status as MobileMoneyPayment['status'],
+    receiptUrl: raw.receipt_url ? String(raw.receipt_url) : null,
+    createdAt: String(raw.created_at),
   };
 }
 

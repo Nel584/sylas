@@ -19,7 +19,7 @@ export default function AboutPage() {
             <p><BrandName /> est une solution moderne de livraison, pensée pour vous offrir un service rapide, sécurisé et accessible partout au Bénin.</p>
             <Link className="button primary" to="/tarifs#tarifs">Découvrir nos tarifs <ArrowRight size={18} /></Link>
           </div>
-          <img src="/images/sylas-home-courier.png" alt="Un livreur Sylas sur sa moto, avec le logo de la marque sur sa casquette et son uniforme" />
+          <img src="/images/sylas-about-courier.png" alt="Un livreur Sylas remet un colis à une cliente à son domicile" />
         </div>
       </section>
       <section className="container sylas-values-grid" aria-label="Notre mission, notre vision et nos valeurs">

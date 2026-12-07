@@ -1,25 +1,27 @@
 import {
   Activity, ArrowRight, BarChart3, Building2, CalendarDays, Check, CircleDollarSign,
   Clock3, Download, FilePlus2, FileText, MapPin, PackageCheck, Plus, RefreshCw,
-  Search, ShieldCheck, Truck, UsersRound, WalletCards, XCircle, Ban, CheckCircle2,
+  Search, ShieldCheck, Truck, UsersRound, WalletCards, XCircle, Ban, CheckCircle2, Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
-import { apiRequest, mapAdminUser, mapWithdrawalRequest } from '../lib/api';
+import { apiRequest, mapAdminDriverAssignments, mapAdminUser, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
-import { money, prettyDate } from '../lib/format';
-import type { AdminUser, Appointment, AppointmentStatus, WithdrawalRequest, WithdrawalStatus } from '../lib/types';
+import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
+import type { AdminDriverAssignments, AdminRecord, AdminUser, Appointment, AppointmentStatus, WithdrawalRequest, WithdrawalStatus } from '../lib/types';
 
 type AdminView = 'dashboard' | 'profile' | 'deliveries' | 'deliveryNew' | 'drivers' | 'tracking' | 'payments' | 'analytics' | 'users';
+type PeriodMetrics = { from: string; to: string; total: number; statuses: Record<string, number>; on_time: number; late: number; punctuality_rate: number | null; punctuality_sample: number; failure_rate: number; complaints: number; billed: number; collected: number; outstanding: number; expenses: number; estimated_result: number };
+type PeriodAnalytics = { current_period: PeriodMetrics; previous_period: PeriodMetrics };
 
 const viewCopy: Record<AdminView, { title: string; subtitle: ReactNode }> = {
   dashboard: { title: 'Tableau de bord', subtitle: <>Suivez l’activité réelle de vos livraisons <BrandName />.</> },
   profile: { title: 'Profil entreprise', subtitle: 'Consultez les informations du compte administrateur connecté.' },
   deliveries: { title: 'Gestion des livraisons', subtitle: 'Recherchez et gérez les demandes enregistrées sur la plateforme.' },
   deliveryNew: { title: 'Création de livraison', subtitle: 'Créez une demande pour un client déjà inscrit et choisissez un service disponible.' },
-  drivers: { title: 'Livreurs affectés', subtitle: 'Retrouvez les livreurs associés aux services et demandes de livraison.' },
+  drivers: { title: 'Livreurs affectés', subtitle: 'Consultez les affectations réelles et les livraisons associées.' },
   tracking: { title: 'Suivi des livraisons', subtitle: 'Consultez les étapes de traitement déclarées pour chaque demande.' },
   payments: { title: 'Paiements et factures', subtitle: 'Consultez les montants des prestations selon leur statut.' },
   analytics: { title: 'Statistiques et rapports', subtitle: 'Analysez l’activité enregistrée et exportez les réservations.' },
@@ -27,6 +29,7 @@ const viewCopy: Record<AdminView, { title: string; subtitle: ReactNode }> = {
 };
 
 const statusNames: Record<AppointmentStatus, string> = {
+  failed: 'Échouée',
   pending: 'En attente',
   confirmed: 'Confirmée',
   in_progress: 'En cours',
@@ -57,6 +60,24 @@ function tomorrowDate() {
   return localDateKey(date);
 }
 
+function toBeninDateTimeInput(value: string | null) {
+  if (!value) return '';
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Africa/Porto-Novo', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(value)).replace(' ', 'T');
+}
+
+function beninDateTimeLabel(value: string | null) {
+  return value ? new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Africa/Porto-Novo', dateStyle: 'medium', timeStyle: 'short',
+  }).format(new Date(value)) : 'Non enregistré';
+}
+
+function beninDateTimeToIso(value: string) {
+  return value ? `${value}:00+01:00` : null;
+}
+
 export default function AdminPage() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -68,14 +89,35 @@ export default function AdminPage() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | AppointmentStatus>('all');
+  const [deliveryFrom, setDeliveryFrom] = useState('');
+  const [deliveryTo, setDeliveryTo] = useState('');
+  const [deliveryDriver, setDeliveryDriver] = useState('all');
+  const [deliveryZone, setDeliveryZone] = useState('all');
+  const [selectedDelivery, setSelectedDelivery] = useState<Appointment | null>(null);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersReloadKey, setUsersReloadKey] = useState(0);
+  const [driverAssignments, setDriverAssignments] = useState<AdminDriverAssignments | null>(null);
+  const [driverRecords, setDriverRecords] = useState<AdminRecord[]>([]);
+  const [driversLoading, setDriversLoading] = useState(false);
+  const [driversError, setDriversError] = useState('');
+  const [driversReloadKey, setDriversReloadKey] = useState(0);
+  const [driverSearch, setDriverSearch] = useState('');
+  const [driverStatusFilter, setDriverStatusFilter] = useState<'all' | AppointmentStatus>('all');
   const [updatingUser, setUpdatingUser] = useState<string | null>(null);
   const [userToToggle, setUserToToggle] = useState<AdminUser | null>(null);
+  const [userToDelete, setUserToDelete] = useState<AdminUser | null>(null);
+  const [confirmDeleteAllUsers, setConfirmDeleteAllUsers] = useState(false);
+  const [usersNotice, setUsersNotice] = useState('');
   const [withdrawalRows, setWithdrawalRows] = useState<WithdrawalRequest[]>([]);
   const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
   const [updatingWithdrawal, setUpdatingWithdrawal] = useState<string | null>(null);
+  const [periodFrom, setPeriodFrom] = useState(() => `${localDateKey(new Date()).slice(0, 7)}-01`);
+  const [periodTo, setPeriodTo] = useState(() => localDateKey(new Date()));
+  const [periodAnalytics, setPeriodAnalytics] = useState<PeriodAnalytics | null>(null);
+  const [reportRecords, setReportRecords] = useState<AdminRecord[]>([]);
+  const [periodLoading, setPeriodLoading] = useState(false);
+  const [periodLoadError, setPeriodLoadError] = useState('');
   const [deliveryForm, setDeliveryForm] = useState({
     customer_email: '',
     service_id: '',
@@ -111,6 +153,29 @@ export default function AdminPage() {
   }, [view, usersReloadKey]);
 
   useEffect(() => {
+    if (view !== 'drivers') return undefined;
+    let active = true;
+    const loadDriverAssignments = async () => {
+      setDriversLoading(true);
+      setDriversError('');
+      try {
+        const [response, records] = await Promise.all([
+          apiRequest<Record<string, unknown>>('/admin/drivers'),
+          apiRequest<AdminRecord[]>('/admin/records'),
+        ]);
+        const assignments = mapAdminDriverAssignments(response);
+        if (active) { setDriverAssignments(assignments); setDriverRecords(records); }
+      } catch (reason) {
+        if (active) setDriversError(reason instanceof Error ? reason.message : 'Impossible de charger les affectations des livreurs.');
+      } finally {
+        if (active) setDriversLoading(false);
+      }
+    };
+    void loadDriverAssignments();
+    return () => { active = false; };
+  }, [view, driversReloadKey]);
+
+  useEffect(() => {
     if (view !== 'payments') return undefined;
     let active = true;
     const loadWithdrawals = async () => {
@@ -127,6 +192,42 @@ export default function AdminPage() {
     void loadWithdrawals();
     return () => { active = false; };
   }, [view]);
+
+  useEffect(() => {
+    if (view !== 'dashboard' && view !== 'analytics') return undefined;
+    let active = true;
+    setPeriodLoading(true);
+    setPeriodLoadError('');
+    Promise.all([
+      apiRequest<Record<string, unknown>>(`/admin/analytics?from=${encodeURIComponent(periodFrom)}&to=${encodeURIComponent(periodTo)}`),
+      apiRequest<AdminRecord[]>('/admin/records'),
+    ]).then(([raw, records]) => {
+        if (!active) return;
+        setReportRecords(records);
+        const normalize = (value: unknown): PeriodMetrics => {
+          const row = (value ?? {}) as Record<string, unknown>;
+          return {
+            from: String(row.from ?? periodFrom), to: String(row.to ?? periodTo),
+            total: Number(row.total ?? 0), statuses: (row.statuses ?? {}) as Record<string, number>,
+            on_time: Number(row.on_time ?? 0), late: Number(row.late ?? 0),
+            punctuality_rate: row.punctuality_rate == null ? null : Number(row.punctuality_rate),
+            punctuality_sample: Number(row.punctuality_sample ?? 0), failure_rate: Number(row.failure_rate ?? 0),
+            complaints: Number(row.complaints ?? 0), billed: Number(row.billed ?? 0), collected: Number(row.collected ?? 0),
+            outstanding: Number(row.outstanding ?? 0), expenses: Number(row.expenses ?? 0), estimated_result: Number(row.estimated_result ?? 0),
+          };
+        };
+        setPeriodAnalytics({ current_period: normalize(raw.current_period), previous_period: normalize(raw.previous_period) });
+      })
+      .catch((reason) => {
+        if (active) {
+          const message = reason instanceof Error ? reason.message : 'Impossible de charger les indicateurs de période.';
+          setError(message);
+          setPeriodLoadError(message);
+        }
+      })
+      .finally(() => { if (active) setPeriodLoading(false); });
+    return () => { active = false; };
+  }, [view, periodFrom, periodTo]);
 
   const counts = useMemo(
     () => Object.fromEntries((analytics?.users ?? []).map((item) => [item.role, item.count])),
@@ -145,17 +246,27 @@ export default function AdminPage() {
   const activeCount = activeStatuses.reduce((sum, status) => sum + Number(statusCounts[status] ?? 0), 0);
   const cancelledCount = Number(statusCounts.cancelled ?? 0);
   const completedJobs = appointments.filter((item) => item.status === 'completed');
-  const bookedValue = appointments.reduce((sum, item) => sum + item.amount, 0);
-  const completedValue = analytics?.grossBookingValue ?? completedJobs.reduce((sum, item) => sum + item.amount, 0);
+  const bookedValue = appointments.reduce((sum, item) => sum + (item.amount ?? 0), 0);
+  const completedValue = analytics?.grossBookingValue ?? completedJobs.reduce((sum, item) => sum + (item.amount ?? 0), 0);
   const unsettledValue = appointments
     .filter((item) => ['pending', 'confirmed', 'in_progress', 'completion_requested'].includes(item.status))
-    .reduce((sum, item) => sum + item.amount, 0);
+    .reduce((sum, item) => sum + (item.amount ?? 0), 0);
   const filteredAppointments = appointments.filter((item) => {
     const matchesStatus = statusFilter === 'all' || item.status === statusFilter;
     const query = search.trim().toLocaleLowerCase();
-    const matchesSearch = !query || `${item.id} ${item.serviceTitle} ${item.customer} ${item.provider} ${item.address}`.toLocaleLowerCase().includes(query);
-    return matchesStatus && matchesSearch;
+    const searchable = `${item.id} ${item.serviceTitle} ${item.customer} ${item.provider} ${item.address} ${item.pickupAddress} ${item.destinationAddress} ${item.pickupCity} ${item.destinationCity} ${item.pickupDistrict} ${item.destinationDistrict}`.toLocaleLowerCase();
+    const matchesSearch = !query || searchable.includes(query);
+    const matchesFrom = !deliveryFrom || item.date >= deliveryFrom;
+    const matchesTo = !deliveryTo || item.date <= deliveryTo;
+    const matchesDriver = deliveryDriver === 'all' || item.providerId === deliveryDriver;
+    const zones = [formatAddress(item.pickupCity, item.pickupDistrict), formatAddress(item.destinationCity, item.destinationDistrict)];
+    const matchesZone = deliveryZone === 'all' || zones.includes(deliveryZone);
+    return matchesStatus && matchesSearch && matchesFrom && matchesTo && matchesDriver && matchesZone;
   });
+  const deliveryDrivers = Array.from(new Map(appointments.map((item) => [item.providerId, item.provider])).entries());
+  const deliveryZones = Array.from(new Set(appointments.flatMap((item) => [
+    formatAddress(item.pickupCity, item.pickupDistrict), formatAddress(item.destinationCity, item.destinationDistrict),
+  ]).filter(Boolean)));
 
   const dailyActivity = useMemo(() => {
     const today = new Date();
@@ -173,56 +284,49 @@ export default function AdminPage() {
   }, [appointments]);
   const maxDailyActivity = Math.max(1, ...dailyActivity.map((item) => item.total));
 
-  const drivers = useMemo(() => {
+  const dashboardDrivers = useMemo(() => {
     const rows = new Map<string, {
       id: string;
       name: string;
-      city: string;
-      serviceCount: number;
       jobs: Appointment[];
-      ratingTotal: number;
-      ratingCount: number;
     }>();
-    for (const service of services) {
-      const current = rows.get(service.providerId) ?? {
-        id: service.providerId,
-        name: service.provider,
-        city: service.city,
-        serviceCount: 0,
-        jobs: [],
-        ratingTotal: 0,
-        ratingCount: 0,
-      };
-      current.serviceCount += 1;
-      current.ratingTotal += service.rating;
-      current.ratingCount += 1;
-      rows.set(service.providerId, current);
-    }
     for (const job of appointments) {
       const current = rows.get(job.providerId) ?? {
         id: job.providerId,
         name: job.provider,
-        city: '',
-        serviceCount: 0,
         jobs: [],
-        ratingTotal: 0,
-        ratingCount: 0,
       };
       current.jobs.push(job);
       rows.set(job.providerId, current);
     }
     return [...rows.values()].sort((a, b) => b.jobs.length - a.jobs.length || a.name.localeCompare(b.name));
-  }, [appointments, services]);
+  }, [appointments]);
+
+  const matchingAssignedDrivers = useMemo(() => {
+    const query = driverSearch.trim().toLocaleLowerCase();
+    return (driverAssignments?.assignedDrivers ?? [])
+      .filter((driver) => !query || `${driver.name} ${driver.phone ?? ''} ${driver.city}`.toLocaleLowerCase().includes(query))
+      .map((driver) => ({
+        ...driver,
+        visibleDeliveries: driver.deliveries.filter((delivery) => driverStatusFilter === 'all' || delivery.status === driverStatusFilter),
+      }))
+      .filter((driver) => driver.visibleDeliveries.length > 0);
+  }, [driverAssignments, driverSearch, driverStatusFilter]);
+  const matchingServiceOnlyDrivers = useMemo(() => {
+    const query = driverSearch.trim().toLocaleLowerCase();
+    return (driverAssignments?.serviceOnlyDrivers ?? [])
+      .filter((driver) => !query || `${driver.name} ${driver.phone ?? ''} ${driver.city}`.toLocaleLowerCase().includes(query));
+  }, [driverAssignments, driverSearch]);
 
   if (!user) return null;
 
-  const cancel = async (id: string) => {
+  const changeDeliveryStatus = async (id: string, status: AppointmentStatus) => {
     setUpdating(id);
     setError('');
     try {
-      await updateAppointment(id, 'cancelled');
+      await updateAppointment(id, status);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'La livraison n’a pas pu être annulée.');
+      setError(reason instanceof Error ? reason.message : 'Le statut de la livraison n’a pas pu être modifié.');
     } finally {
       setUpdating(null);
     }
@@ -271,6 +375,43 @@ export default function AdminPage() {
     }
   };
 
+  const deleteUser = async () => {
+    if (!userToDelete) return;
+    const selectedUser = userToDelete;
+    setUpdatingUser(selectedUser.id);
+    setError('');
+    setUsersNotice('');
+    try {
+      await apiRequest<void>(`/admin/users/${selectedUser.id}`, { method: 'DELETE' });
+      setAdminUsers((current) => current.filter((item) => item.id !== selectedUser.id));
+      setUserToDelete(null);
+      setUsersReloadKey((key) => key + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'La suppression définitive du compte a échoué.');
+    } finally {
+      setUpdatingUser(null);
+    }
+  };
+
+  const deleteAllUsers = async () => {
+    setUpdatingUser('all');
+    setError('');
+    setUsersNotice('');
+    try {
+      const { deleted_count: deletedCount } = await apiRequest<{ deleted_count: number }>('/admin/users/delete-all', { method: 'DELETE' });
+      setAdminUsers([]);
+      setConfirmDeleteAllUsers(false);
+      setUsersNotice(deletedCount
+        ? `${deletedCount} compte${deletedCount > 1 ? 's' : ''} non administrateur${deletedCount > 1 ? 's' : ''} supprimé${deletedCount > 1 ? 's' : ''}.`
+        : 'Aucun compte non administrateur à supprimer.');
+      setUsersReloadKey((key) => key + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'La suppression des comptes a échoué.');
+    } finally {
+      setUpdatingUser(null);
+    }
+  };
+
   const reviewWithdrawal = async (item: WithdrawalRequest, status: Exclude<WithdrawalStatus, 'pending'>) => {
     setUpdatingWithdrawal(item.id);
     setError('');
@@ -289,15 +430,30 @@ export default function AdminPage() {
   };
 
   const exportReport = () => {
-    const rows = [
-      ['ID', 'Service', 'Client', 'Livreur', 'Date', 'Heure', 'Statut', 'Montant FCFA'],
-      ...appointments.map((item) => [item.id, item.serviceTitle, item.customer, item.provider, item.date, item.time, statusNames[item.status], String(item.amount)]),
+    const periodJobs = appointments.filter((item) => item.createdAt.slice(0, 10) >= periodFrom && item.createdAt.slice(0, 10) <= periodTo);
+    const periodRecords = reportRecords.filter((record) => {
+      const eventDate = String(record.data.date ?? record.data.starts_on ?? record.data.started_at ?? record.created_at).slice(0, 10);
+      return eventDate >= periodFrom && eventDate <= periodTo;
+    });
+    const rows: Array<Array<string | number>> = [
+      ['Type', 'ID', 'Livraison liée', 'Titre', 'Client', 'Livreur', 'Départ', 'Arrivée', 'Date', 'Heure prévue', 'Début réel', 'Fin réelle', 'Statut', 'Véhicule', 'Prix annoncé', 'Mobile Money encaissé', 'Dépenses liées', 'Détail'],
+      ...periodJobs.map((item) => {
+        const expensesForJob = periodRecords.filter((record) => record.appointment_id === item.id && ['expense', 'compensation'].includes(record.record_type)).reduce((sum, record) => sum + Number(record.data.amount ?? 0), 0);
+        return ['Livraison', item.id, item.id, item.serviceTitle, item.customer, item.provider,
+          formatAddress(item.pickupAddress, item.pickupDistrict, item.pickupCity), formatAddress(item.destinationAddress, item.destinationDistrict, item.destinationCity),
+          item.date, item.time, item.actualStartAt ?? '', item.actualEndAt ?? '', statusNames[item.status], item.assignedVehicle,
+          item.amount ?? '', item.payment?.status === 'paid' ? item.payment.amount : '', expensesForJob, ''];
+      }),
+      ...periodRecords.map((record) => ['Registre', record.id, record.appointment_reference, record.title, record.subject_user_name, '', '', '',
+        String(record.data.date ?? record.data.starts_on ?? record.data.started_at ?? record.created_at).slice(0, 10), '', '', '', record.record_type, '',
+        record.data.billed_amount == null ? '' : String(record.data.billed_amount), record.data.paid_amount == null ? '' : String(record.data.paid_amount),
+        record.data.amount == null && record.data.cost == null ? '' : String(record.data.amount ?? record.data.cost), JSON.stringify(record.data)]),
     ];
     const csv = rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(';')).join('\n');
     const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `sylas-livraisons-${localDateKey(new Date())}.csv`;
+    link.download = `sylas-rapport-${periodFrom}-${periodTo}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -311,6 +467,7 @@ export default function AdminPage() {
       {error && <div className="auth-error" role="alert">{error}</div>}
 
       {view === 'dashboard' && <>
+        <AdminPeriodPanel from={periodFrom} to={periodTo} onFromChange={setPeriodFrom} onToChange={setPeriodTo} data={periodAnalytics} loading={periodLoading} loadError={periodLoadError} onExport={exportReport} />
         <div className="admin-metric-grid">
           <AdminMetric icon={Truck} label="Livraisons totales" value={totalDeliveries} detail={`${services.length} services actuellement publiés`} />
           <AdminMetric icon={Check} label="Livraisons réussies" value={completedCount} detail={totalDeliveries ? `${Math.round(completedCount / totalDeliveries * 100)} % du total` : 'Aucune livraison enregistrée'} tone="success" />
@@ -342,8 +499,8 @@ export default function AdminPage() {
 
         <div className="admin-dashboard-grid">
           <section className="panel admin-panel">
-            <AdminPanelTitle icon={UsersRound} title="Livreurs associés aux services" action="/app/admin/drivers" actionLabel="Voir les livreurs" />
-            {drivers.length ? <div className="admin-driver-list">{drivers.slice(0, 4).map((driver) => <div key={driver.id}><span className="admin-driver-avatar">{driver.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div><strong>{driver.name}</strong><small>{driver.city || 'Zone non renseignée'} · {driver.jobs.length} livraison(s)</small></div><b>{driver.serviceCount} service(s)</b></div>)}</div> : <AdminEmpty text="Aucun livreur n’est associé à une livraison ou à un service actif." />}
+            <AdminPanelTitle icon={UsersRound} title="Livreurs associés aux livraisons" action="/app/admin/drivers" actionLabel="Voir les livreurs" />
+            {dashboardDrivers.length ? <div className="admin-driver-list">{dashboardDrivers.slice(0, 4).map((driver) => <div key={driver.id}><span className="admin-driver-avatar">{driver.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div><strong>{driver.name}</strong><small>{driver.jobs.length} livraison(s) enregistrée(s)</small></div><b>{driver.jobs.filter((job) => job.status === 'in_progress').length} en cours</b></div>)}</div> : <AdminEmpty text="Aucune livraison n’est encore associée à un livreur." />}
           </section>
           <section className="panel admin-panel">
             <AdminPanelTitle icon={CircleDollarSign} title="Valeur des prestations" action="/app/admin/payments" actionLabel="Consulter le détail" />
@@ -356,7 +513,7 @@ export default function AdminPage() {
 
         <section className="panel admin-panel">
           <AdminPanelTitle icon={PackageCheck} title="Dernières livraisons" action="/app/admin/deliveries" actionLabel="Tout voir" />
-          <DeliveriesTable jobs={appointments.slice(0, 5)} onCancel={cancel} updating={updating} />
+          <DeliveriesTable jobs={appointments.slice(0, 5)} onStatusChange={changeDeliveryStatus} updating={updating} />
         </section>
 
         <section className="admin-quick-actions">
@@ -378,7 +535,7 @@ export default function AdminPage() {
         </section>
         <section className="panel admin-panel">
           <AdminPanelTitle icon={ShieldCheck} title="Périmètre d’administration" />
-          <p className="admin-profile-description">Ce compte permet de consulter les livraisons de la plateforme, d’annuler les demandes éligibles, de créer une réservation pour un client existant et de consulter les statistiques disponibles.</p>
+          <p className="admin-profile-description">Ce compte permet de consulter les livraisons de la plateforme, de valider les demandes en attente, d’annuler les demandes éligibles et de confirmer les livraisons terminées.</p>
           <p className="admin-data-note">Les coordonnées commerciales et le profil d’une entreprise ne sont pas encore enregistrés séparément du compte administrateur.</p>
           <Link className="button secondary" to="/app/admin/analytics">Consulter les statistiques <ArrowRight size={16} /></Link>
         </section>
@@ -392,9 +549,13 @@ export default function AdminPage() {
             <option value="all">Tous les statuts</option>
             {Object.entries(statusNames).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
           </select>
+          <input type="date" aria-label="À partir du" value={deliveryFrom} onChange={(event) => setDeliveryFrom(event.target.value)} />
+          <input type="date" aria-label="Jusqu’au" value={deliveryTo} onChange={(event) => setDeliveryTo(event.target.value)} />
+          <select value={deliveryDriver} onChange={(event) => setDeliveryDriver(event.target.value)} aria-label="Filtrer par livreur"><option value="all">Tous les livreurs</option>{deliveryDrivers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+          <select value={deliveryZone} onChange={(event) => setDeliveryZone(event.target.value)} aria-label="Filtrer par zone"><option value="all">Toutes les zones</option>{deliveryZones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}</select>
           <button className="button secondary small" onClick={() => void refresh()} disabled={loading}><RefreshCw size={15} /> Actualiser</button>
         </div>
-        <DeliveriesTable jobs={filteredAppointments} onCancel={cancel} updating={updating} />
+        <DeliveriesTable jobs={filteredAppointments} onStatusChange={changeDeliveryStatus} updating={updating} onDetails={setSelectedDelivery} />
       </section>}
 
       {view === 'deliveryNew' && <div className="admin-create-grid">
@@ -420,15 +581,62 @@ export default function AdminPage() {
       </div>}
 
       {view === 'drivers' && <section className="panel admin-panel">
-        <AdminPanelTitle icon={UsersRound} title="Livreurs associés" action="/app/admin/deliveries" actionLabel="Voir les livraisons" />
-        {drivers.length ? <div className="table-wrap"><table className="admin-table"><thead><tr><th>Livreur</th><th>Zone connue</th><th>Services actifs</th><th>Livraisons associées</th><th>En cours</th><th>Note service</th></tr></thead><tbody>
-          {drivers.map((driver) => {
-            const onMission = driver.jobs.filter((job) => ['in_progress', 'completion_requested'].includes(job.status)).length;
-            const averageRating = driver.ratingCount ? driver.ratingTotal / driver.ratingCount : null;
-            return <tr key={driver.id}><td><strong>{driver.name}</strong><small>{driver.id.slice(0, 8)}</small></td><td>{driver.city || 'Non renseignée'}</td><td>{driver.serviceCount}</td><td>{driver.jobs.length}</td><td>{onMission}</td><td>{averageRating === null ? '—' : `${averageRating.toFixed(1)} / 5`}</td></tr>;
-          })}
-        </tbody></table></div> : <AdminEmpty text="Aucun livreur n’est visible dans les services et livraisons chargés." />}
-        <p className="admin-data-note">Le système ne stocke pas encore les numéros de téléphone, les disponibilités ni les positions GPS des livreurs.</p>
+        <AdminPanelTitle icon={UsersRound} title="Livreurs associés à des livraisons" action="/app/admin/deliveries" actionLabel="Voir les livraisons" />
+        <div className="admin-toolbar">
+          <label className="admin-search"><Search size={17} /><input value={driverSearch} onChange={(event) => setDriverSearch(event.target.value)} placeholder="Rechercher un livreur, téléphone ou ville…" /></label>
+          <select aria-label="Filtrer les livraisons par statut" value={driverStatusFilter} onChange={(event) => setDriverStatusFilter(event.target.value as 'all' | AppointmentStatus)}>
+            <option value="all">Tous les statuts</option>
+            {Object.entries(statusNames).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+          </select>
+          <button className="button secondary small" onClick={() => setDriversReloadKey((key) => key + 1)} disabled={driversLoading}><RefreshCw size={15} /> Actualiser</button>
+        </div>
+        {driversLoading ? <AdminEmpty text="Chargement des affectations enregistrées…" />
+          : driversError ? <div className="admin-driver-error" role="alert"><p>{driversError}</p><button className="button secondary small" onClick={() => setDriversReloadKey((key) => key + 1)}>Réessayer</button></div>
+            : driverAssignments ? <>
+              <div className="admin-driver-assignment-list">
+                {matchingAssignedDrivers.length ? matchingAssignedDrivers.map((driver) => (
+                  <article className="admin-assigned-driver" key={driver.id}>
+                    <div className="admin-assigned-driver-heading">
+                      <div className="admin-assigned-driver-profile">
+                        <strong>{driver.name}</strong>
+                        <span>{driver.phone ? <a href={`tel:${driver.phone}`}>{driver.phone}</a> : 'Téléphone non renseigné'}</span>
+                        <span>{driver.city || 'Zone non renseignée'}</span>
+                        <span>{driver.rating == null || driver.reviewCount === 0 ? 'Aucun avis enregistré' : `${driver.rating.toFixed(1)} / 5 · ${driver.reviewCount} avis`}</span>
+                      </div>
+                      <div className="admin-assigned-driver-count"><strong>{driver.deliveries.length}</strong><span>livraison(s) affectée(s)</span></div>
+                      <div className="admin-assigned-driver-count"><strong>{driver.deliveries.filter((delivery) => delivery.status === 'in_progress').length}</strong><span>en cours</span></div>
+                      <div className="admin-assigned-driver-count"><strong>{driver.deliveries.filter((delivery) => delivery.status === 'completed').length}</strong><span>terminées</span></div>
+                      <div className="admin-assigned-driver-count"><strong>{driver.deliveries.filter((delivery) => delivery.isLate === true).length}</strong><span>en retard</span></div>
+                      <div className="admin-assigned-driver-count"><strong>{driver.deliveries.filter((delivery) => delivery.status === 'failed').length}</strong><span>échouées</span></div>
+                    </div>
+                    <div className="admin-assigned-deliveries">
+                      {driver.visibleDeliveries.map((delivery) => (
+                        <div className="admin-assigned-delivery" key={delivery.id}>
+                          <div><strong>Réf. {delivery.id}</strong><small>{prettyDate(delivery.date)} · {delivery.time}</small></div>
+                          <div><span>Destination</span><strong>{formatAddress(delivery.destinationAddress, delivery.destinationDistrict, delivery.destinationCity) || delivery.address || 'Non renseignée'}</strong></div>
+                          <StatusBadge status={delivery.status} />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="admin-driver-records">{driverRecords.filter((record) => record.subject_user_id === driver.id || driver.deliveries.some((delivery) => delivery.id === record.appointment_id)).map((record) => <div key={record.id}><strong>{record.title}</strong><span>{record.record_type} · {record.subject_user_name || 'Livraison liée'}</span><small>{Object.entries(record.data).map(([key, value]) => `${key.replaceAll('_', ' ')} : ${String(value)}`).join(' · ')}</small></div>)}</div>
+                  </article>
+                )) : <AdminEmpty text={driverAssignments.assignedDrivers.length ? 'Aucune livraison ne correspond à la recherche et au statut choisis.' : 'Aucune livraison n’est encore affectée à un livreur. Les livreurs ayant publié un service figurent séparément ci-dessous.'} />}
+              </div>
+              <section className="admin-service-only-section">
+                <AdminPanelTitle icon={Truck} title="Livreurs avec services publiés, sans livraison affectée" />
+                {matchingServiceOnlyDrivers.length ? <div className="admin-service-only-list">
+                  {matchingServiceOnlyDrivers.map((driver) => (
+                    <div key={driver.id}>
+                      <strong>{driver.name}</strong>
+                      <span>{driver.phone || 'Téléphone non renseigné'}</span>
+                      <span>{driver.city || 'Zone non renseignée'}</span>
+                      <span>{driver.serviceCount} service(s) actif(s)</span>
+                    </div>
+                  ))}
+                </div> : <AdminEmpty text={driverAssignments.serviceOnlyDrivers.length ? 'Aucun livreur sans affectation ne correspond à la recherche.' : 'Aucun livreur avec service publié sans livraison affectée.'} />}
+              </section>
+            </> : <AdminEmpty text="Chargement des affectations enregistrées…" />}
+        <p className="admin-data-note">Les affectations proviennent de la relation enregistrée sur chaque demande. Les téléphones et villes ne s’affichent que s’ils sont renseignés dans le profil; aucune disponibilité ni position GPS n’est simulée.</p>
       </section>}
 
       {view === 'tracking' && <div className="admin-tracking-layout">
@@ -450,7 +658,7 @@ export default function AdminPage() {
         <section className="panel admin-panel">
           <AdminPanelTitle icon={WalletCards} title="Historique des montants de réservation" />
           <div className="admin-finance-warning"><ShieldCheck size={19} /><p>Cette plateforme ne traite pas encore les paiements et ne génère pas de factures. Les montants ci-dessous sont les prix des prestations, pas des encaissements ou des soldes.</p></div>
-          <DeliveriesTable jobs={appointments.filter((item) => item.status === 'completed' || item.status === 'completion_requested')} onCancel={cancel} updating={updating} finance />
+          <DeliveriesTable jobs={appointments.filter((item) => item.status === 'completed' || item.status === 'completion_requested')} onStatusChange={changeDeliveryStatus} updating={updating} finance />
         </section>
         <section className="panel admin-panel">
           <AdminPanelTitle icon={WalletCards} title="Demandes de retrait des livreurs" />
@@ -462,6 +670,7 @@ export default function AdminPage() {
       </>}
 
       {view === 'analytics' && <>
+        <AdminPeriodPanel from={periodFrom} to={periodTo} onFromChange={setPeriodFrom} onToChange={setPeriodTo} data={periodAnalytics} loading={periodLoading} loadError={periodLoadError} onExport={exportReport} />
         <div className="admin-metric-grid">
           <AdminMetric icon={Truck} label="Livraisons totales" value={totalDeliveries} detail="Tous statuts confondus" />
           <AdminMetric icon={Check} label="Taux de réussite" value={`${totalDeliveries ? Math.round(completedCount / totalDeliveries * 100) : 0} %`} detail={`${completedCount} livraisons terminées`} tone="success" />
@@ -490,21 +699,54 @@ export default function AdminPage() {
         <AdminPanelTitle icon={UsersRound} title="Comptes de la plateforme" />
         <div className="admin-toolbar">
           <label className="admin-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un nom, un e-mail ou un téléphone…" /></label>
-          <button className="button secondary small" onClick={() => setUsersReloadKey((key) => key + 1)} disabled={usersLoading}><RefreshCw size={15} /> Actualiser</button>
+          <div className="admin-account-toolbar-actions">
+            {adminUsers.length > 0 && <button className="button danger small" onClick={() => setConfirmDeleteAllUsers(true)} disabled={usersLoading || updatingUser !== null}><Trash2 size={15} /> Tout supprimer</button>}
+            <button className="button secondary small" onClick={() => setUsersReloadKey((key) => key + 1)} disabled={usersLoading || updatingUser !== null}><RefreshCw size={15} /> Actualiser</button>
+          </div>
         </div>
+        {usersNotice && <p className="admin-data-note" role="status">{usersNotice}</p>}
         {usersLoading ? <AdminEmpty text="Chargement des comptes…" /> : (() => {
           const query = search.trim().toLocaleLowerCase();
           const rows = adminUsers.filter((item) => `${item.name} ${item.email} ${item.phone ?? ''} ${accountRoleNames[item.role]}`.toLocaleLowerCase().includes(query));
           return rows.length ? <div className="table-wrap"><table className="admin-table"><thead><tr><th>Compte</th><th>Type</th><th>Téléphone</th><th>Ville</th><th>Statut</th><th>Action administrateur</th></tr></thead><tbody>
-            {rows.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.email}</small></td><td>{accountRoleNames[item.role]}</td><td>{item.phone || 'Non renseigné'}</td><td>{item.city || 'Non renseignée'}</td><td><span className={`admin-account-status ${item.isActive ? 'active' : 'inactive'}`}>{item.isActive ? 'Actif' : 'Désactivé'}</span></td><td><button className={`admin-account-action ${item.isActive ? 'disable' : 'enable'}`} disabled={updatingUser === item.id} onClick={() => setUserToToggle(item)}>{item.isActive ? <><Ban size={14} /> Désactiver</> : <><Check size={14} /> Réactiver</>}</button></td></tr>)}
+            {rows.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.email}</small></td><td>{accountRoleNames[item.role]}</td><td>{item.phone || 'Non renseigné'}</td><td>{item.city || 'Non renseignée'}</td><td><span className={`admin-account-status ${item.isActive ? 'active' : 'inactive'}`}>{item.isActive ? 'Actif' : 'Désactivé'}</span></td><td><div className="admin-account-actions"><button className={`admin-account-action ${item.isActive ? 'disable' : 'enable'}`} disabled={updatingUser !== null} onClick={() => setUserToToggle(item)}>{item.isActive ? <><Ban size={14} /> Désactiver</> : <><Check size={14} /> Réactiver</>}</button><button className="admin-account-action delete" disabled={updatingUser !== null} onClick={() => setUserToDelete(item)}><Trash2 size={14} /> Supprimer</button></div></td></tr>)}
           </tbody></table></div> : <AdminEmpty text={adminUsers.length ? 'Aucun compte ne correspond à la recherche.' : 'Aucun compte client, livreur ou entreprise à afficher.'} />;
         })()}
-        <p className="admin-data-note">La désactivation bloque la connexion sans supprimer le compte ni son historique. Les comptes administrateurs ne sont pas modifiables depuis cette page.</p>
+        <p className="admin-data-note">La désactivation bloque la connexion en conservant l’historique. La suppression définitive efface le compte et ses données liées. Les comptes administrateurs ne sont pas modifiables depuis cette page.</p>
       </section>}
 
       {userToToggle && <div className="provider-logout-backdrop"><section className="provider-logout-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-account-toggle-title"><span>{userToToggle.isActive ? <Ban size={36} /> : <CheckCircle2 size={36} />}</span><h2 id="admin-account-toggle-title">{userToToggle.isActive ? 'Désactiver ce compte ?' : 'Réactiver ce compte ?'}</h2><p>{userToToggle.isActive ? `Le compte de ${userToToggle.name} ne pourra plus se connecter. Son historique sera conservé.` : `Le compte de ${userToToggle.name} pourra de nouveau se connecter.`}</p><div><button className="button secondary" onClick={() => setUserToToggle(null)} disabled={updatingUser !== null}>Annuler</button><button className="button primary" onClick={() => void confirmUserStatus()} disabled={updatingUser !== null}>{updatingUser ? 'Mise à jour…' : userToToggle.isActive ? 'Désactiver le compte' : 'Réactiver le compte'}</button></div></section></div>}
+      {userToDelete && <div className="provider-logout-backdrop"><section className="provider-logout-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-account-delete-title"><span><Trash2 size={36} /></span><h2 id="admin-account-delete-title">Supprimer définitivement ce compte ?</h2><p>Le compte de {userToDelete.name} et ses données associées (courses, services et demandes de retrait) seront supprimés. Cette action est irréversible.</p><div><button className="button secondary" onClick={() => setUserToDelete(null)} disabled={updatingUser !== null}>Annuler</button><button className="button danger" onClick={() => void deleteUser()} disabled={updatingUser !== null}>{updatingUser ? 'Suppression…' : 'Supprimer définitivement'}</button></div></section></div>}
+      {confirmDeleteAllUsers && <div className="provider-logout-backdrop"><section className="provider-logout-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-account-delete-all-title"><span><Trash2 size={36} /></span><h2 id="admin-account-delete-all-title">Supprimer tous les comptes ?</h2><p>Les {adminUsers.length} comptes clients, livreurs et entreprises ainsi que leurs données associées seront supprimés définitivement. Les comptes administrateurs seront conservés. Cette action est irréversible.</p><div><button className="button secondary" onClick={() => setConfirmDeleteAllUsers(false)} disabled={updatingUser !== null}>Annuler</button><button className="button danger" onClick={() => void deleteAllUsers()} disabled={updatingUser !== null}>{updatingUser ? 'Suppression…' : 'Tout supprimer'}</button></div></section></div>}
+      {selectedDelivery && <AdminDeliveryDetail appointment={selectedDelivery} onClose={() => setSelectedDelivery(null)} onSaved={refresh} />}
     </div>
   );
+}
+
+function AdminPeriodPanel({ from, to, onFromChange, onToChange, data, loading, loadError, onExport }: { from: string; to: string; onFromChange: (value: string) => void; onToChange: (value: string) => void; data: PeriodAnalytics | null; loading: boolean; loadError: string; onExport: () => void }) {
+  const current = data?.current_period;
+  const previous = data?.previous_period;
+  const rows: Array<{ label: string; value: string; previousValue: string }> = current && previous ? [
+    { label: 'Commandes reçues', value: String(current.total), previousValue: String(previous.total) },
+    { label: 'Livrées à l’heure', value: String(current.on_time), previousValue: String(previous.on_time) },
+    { label: 'Livrées en retard', value: String(current.late), previousValue: String(previous.late) },
+    { label: 'Échouées', value: String(current.statuses.failed ?? 0), previousValue: String(previous.statuses.failed ?? 0) },
+    { label: 'Annulées', value: String(current.statuses.cancelled ?? 0), previousValue: String(previous.statuses.cancelled ?? 0) },
+    { label: 'Plaintes enregistrées', value: String(current.complaints), previousValue: String(previous.complaints) },
+    { label: 'Taux de ponctualité', value: current.punctuality_rate == null ? 'Non calculable' : `${current.punctuality_rate} %`, previousValue: previous.punctuality_rate == null ? 'Non calculable' : `${previous.punctuality_rate} %` },
+    { label: 'Taux d’échec', value: `${current.failure_rate} %`, previousValue: `${previous.failure_rate} %` },
+    { label: 'Facturé', value: money(current.billed), previousValue: money(previous.billed) },
+    { label: 'Encaissé', value: money(current.collected), previousValue: money(previous.collected) },
+    { label: 'Reste dû', value: money(current.outstanding), previousValue: money(previous.outstanding) },
+    { label: 'Dépenses enregistrées', value: money(current.expenses), previousValue: money(previous.expenses) },
+    { label: 'Résultat estimé', value: money(current.estimated_result), previousValue: money(previous.estimated_result) },
+  ] : [];
+  return <section className="panel admin-panel admin-period-panel">
+    <div className="admin-panel-title"><h2><CalendarDays size={19} /> Indicateurs sur une période</h2><span>{loading ? 'Actualisation…' : current ? `${current.punctuality_sample} livraison(s) avec horaire réel` : loadError ? 'Indicateurs indisponibles' : 'Chargement…'}</span></div>
+    <div className="admin-period-controls"><label>Du<input type="date" value={from} max={to} onChange={(event) => onFromChange(event.target.value)} /></label><label>Au<input type="date" value={to} min={from} onChange={(event) => onToChange(event.target.value)} /></label><button type="button" className="button secondary small" onClick={onExport}><Download size={15} /> Exporter le rapport</button></div>
+    {rows.length ? <div className="admin-period-summary">{rows.map((row) => <article key={row.label}><small>{row.label}</small><strong>{row.value}</strong><span>Période précédente : {row.previousValue}</span></article>)}</div> : !loading && loadError ? <p className="admin-data-note">Les indicateurs n’ont pas pu être chargés. Vérifiez la connexion aux données puis actualisez la page.</p> : <div className="admin-data-note">Chargement des indicateurs enregistrés…</div>}
+    <p className="admin-data-note">La ponctualité est calculée uniquement pour les livraisons terminées avec une heure réelle enregistrée. Le résultat estimé correspond au facturé moins les dépenses; les encaissements et les sommes dues sont affichés séparément. Les factures manuelles doivent être enregistrées dans « Incidents et registres ».</p>
+  </section>;
 }
 
 function AdminMetric({ icon: Icon, label, value, detail, tone = 'default' }: { icon: typeof Truck; label: string; value: string | number; detail: string; tone?: 'default' | 'success' | 'warning' | 'danger' | 'muted' }) {
@@ -527,7 +769,7 @@ function AdminEmpty({ text }: { text: string }) {
   return <div className="admin-empty"><PackageCheck size={24} /><span>{text}</span></div>;
 }
 
-function DeliveriesTable({ jobs, onCancel, updating, finance = false }: { jobs: Appointment[]; onCancel: (id: string) => void; updating: string | null; finance?: boolean }) {
+function DeliveriesTable({ jobs, onStatusChange, updating, finance = false, onDetails }: { jobs: Appointment[]; onStatusChange: (id: string, status: AppointmentStatus) => void; updating: string | null; finance?: boolean; onDetails?: (job: Appointment) => void }) {
   if (!jobs.length) return <AdminEmpty text="Aucune livraison ne correspond à ces critères." />;
   return <div className="table-wrap"><table className="admin-table"><thead><tr><th>Livraison</th><th>Date et heure</th><th>Client</th><th>{finance ? 'Montant réservé' : 'Livreur'}</th><th>Destination</th><th>Statut</th><th>Action</th></tr></thead><tbody>
     {jobs.map((job) => <tr key={job.id}>
@@ -535,11 +777,86 @@ function DeliveriesTable({ jobs, onCancel, updating, finance = false }: { jobs: 
       <td>{prettyDate(job.date)}<small>{job.time}</small></td>
       <td>{job.customer}</td>
       <td>{finance ? money(job.amount) : job.provider}</td>
-      <td>{job.address}</td>
+      <td>{job.pickupContactName ? <><strong>Départ : {formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)}</strong><small>Remise : {job.pickupContactName} · {job.pickupContactPhone}</small><strong>Arrivée : {formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)}</strong><small>Réception : {job.recipientName} · {job.recipientPhone}</small><small>{packageTypeLabel(job.packageType)}</small>{job.notes && <small>Instructions : {job.notes}</small>}</> : job.address}</td>
       <td><StatusBadge status={job.status} /></td>
-      <td>{['pending', 'confirmed'].includes(job.status) ? <button className="admin-cancel-button" disabled={updating === job.id} onClick={() => onCancel(job.id)}><XCircle size={14} /> Annuler</button> : <span className="admin-muted">—</span>}</td>
+      <td><div className="admin-delivery-actions">
+        {job.status === 'pending' && <button className="admin-confirm-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'confirmed')}><Check size={14} /> Valider</button>}
+        {job.status === 'completion_requested' && <button className="admin-confirm-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'completed')}><CheckCircle2 size={14} /> Valider la livraison</button>}
+        {['pending', 'confirmed'].includes(job.status) && <button className="admin-cancel-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'cancelled')}><XCircle size={14} /> Annuler</button>}
+        {!['completed', 'failed', 'cancelled'].includes(job.status) && <button className="admin-cancel-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'failed')}><XCircle size={14} /> Échec</button>}
+        {onDetails && <button className="admin-detail-button" type="button" onClick={() => onDetails(job)}>Dossier</button>}
+        {!onDetails && ['completed', 'failed', 'cancelled'].includes(job.status) && <span className="admin-muted">—</span>}
+      </div></td>
     </tr>)}
   </tbody></table></div>;
+}
+
+function AdminDeliveryDetail({ appointment, onClose, onSaved }: { appointment: Appointment; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [records, setRecords] = useState<AdminRecord[]>([]);
+  const [vehicles, setVehicles] = useState<AdminRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [amount, setAmount] = useState(appointment.amount == null ? '' : String(appointment.amount));
+  const [vehicle, setVehicle] = useState(appointment.assignedVehicle);
+  const [actualStart, setActualStart] = useState(toBeninDateTimeInput(appointment.actualStartAt));
+  const [actualEnd, setActualEnd] = useState(toBeninDateTimeInput(appointment.actualEndAt));
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiRequest<AdminRecord[]>(`/admin/records?appointment_id=${encodeURIComponent(appointment.id)}`),
+      apiRequest<AdminRecord[]>('/admin/records?type=vehicle'),
+    ]).then(([items, assets]) => { if (active) { setRecords(items); setVehicles(assets); } })
+      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Impossible de charger le dossier de livraison.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [appointment.id]);
+  const saveOperations = async (event: FormEvent) => {
+    event.preventDefault(); setSaving(true); setError('');
+    try {
+      await apiRequest(`/admin/appointments/${appointment.id}/operations`, { method: 'PATCH', body: JSON.stringify({
+        amount: amount === '' ? null : Number(amount), assigned_vehicle: vehicle,
+        actual_start_at: beninDateTimeToIso(actualStart), actual_end_at: beninDateTimeToIso(actualEnd),
+      }) });
+      await onSaved(); onClose();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'La mise à jour du dossier a échoué.'); }
+    finally { setSaving(false); }
+  };
+  const expenses = records.filter((record) => record.record_type === 'expense' || record.record_type === 'compensation')
+    .reduce((total, record) => total + Number(record.data.amount ?? 0), 0);
+  const invoices = records.filter((record) => record.record_type === 'invoice_payment');
+  const billed = invoices.length
+    ? invoices.reduce((total, record) => total + Number(record.data.billed_amount ?? 0), 0)
+    : Number(appointment.amount ?? 0);
+  const manuallyCollected = invoices.reduce((total, record) => total + (
+    record.data.payment_method === 'mobile_money' ? 0 : Number(record.data.paid_amount ?? 0)
+  ), 0);
+  const collected = manuallyCollected + (appointment.payment?.status === 'paid' ? Number(appointment.payment.amount) : 0);
+  const outstanding = Math.max(0, billed - collected);
+  return <div className="admin-detail-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="admin-delivery-detail" role="dialog" aria-modal="true" aria-labelledby="admin-delivery-detail-title">
+      <div className="admin-delivery-detail-heading"><div><small>DOSSIER DE LIVRAISON</small><h2 id="admin-delivery-detail-title">#{appointment.id.slice(0, 8).toUpperCase()} · {appointment.serviceTitle}</h2></div><button type="button" onClick={onClose} aria-label="Fermer"><XCircle size={20} /></button></div>
+      <div className="admin-delivery-detail-grid">
+        <article><h3>Client et contacts</h3><p><strong>{appointment.customer}</strong><br />{appointment.customerEmail || 'E-mail non renseigné'}</p><p>Remise : {appointment.pickupContactName || 'Non renseignée'} · {appointment.pickupContactPhone || 'Téléphone non renseigné'}</p><p>Réception : {appointment.recipientName || 'Non renseignée'} · {appointment.recipientPhone || 'Téléphone non renseigné'}</p></article>
+        <article><h3>Trajet et affectation</h3><p>Départ : {formatAddress(appointment.pickupAddress, appointment.pickupDistrict, appointment.pickupCity) || appointment.address || 'Non renseigné'}</p><p>Arrivée : {formatAddress(appointment.destinationAddress, appointment.destinationDistrict, appointment.destinationCity) || 'Non renseignée'}</p><p>Livreur : {appointment.provider} · {appointment.providerEmail || 'Coordonnée non renseignée'}</p><p>Véhicule : {appointment.assignedVehicle || 'Aucun véhicule enregistré'}</p></article>
+        <article><h3>Montants réels enregistrés</h3><p>Prix annoncé : <strong>{money(appointment.amount)}</strong></p><p>Mobile Money : {appointment.payment ? `${money(appointment.payment.amount)} · ${appointment.payment.status}` : 'Aucun paiement Mobile Money enregistré'}</p><p>Dépenses liées enregistrées : <strong>{money(expenses)}</strong></p><p>Factures et paiements manuels : {records.filter((record) => record.record_type === 'invoice_payment').length || 'Aucun enregistrement'}</p></article>
+        <article><h3>Horaires et statut</h3><p>Prévu : {prettyDate(appointment.date)} à {appointment.time}</p><p>Début réel : {appointment.actualStartAt ? new Date(appointment.actualStartAt).toLocaleString('fr-FR') : 'Non enregistré'}</p><p>Fin réelle : {appointment.actualEndAt ? new Date(appointment.actualEndAt).toLocaleString('fr-FR') : 'Non enregistrée'}</p><StatusBadge status={appointment.status} /></article>
+      </div>
+      <p className="admin-data-note">Récapitulatif financier enregistré · Facturé : {money(billed)} · Encaissé : {money(collected)} · Reste dû : {money(outstanding)} · Dépenses liées : {money(expenses)}. Les paiements en attente ne sont pas comptés comme encaissés.</p>
+      <p className="admin-data-note">Heure de Porto-Novo · Début réel : {beninDateTimeLabel(appointment.actualStartAt)} · Fin réelle : {beninDateTimeLabel(appointment.actualEndAt)}</p>
+      {editing ? <form className="admin-delivery-operations-form" onSubmit={(event) => void saveOperations(event)}>
+        <label>Prix annoncé<input type="number" min="0" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <label>Véhicule affecté<select value={vehicle} onChange={(event) => setVehicle(event.target.value)}><option value="">Aucun véhicule enregistré</option>{vehicles.map((record) => { const registration = String(record.data.registration ?? ''); return <option key={record.id} value={registration}>{registration} · {String(record.data.make_model ?? 'Véhicule')}</option>; })}</select></label>
+        <label>Début réel<input type="datetime-local" value={actualStart} onChange={(event) => setActualStart(event.target.value)} /></label>
+        <label>Fin réelle<input type="datetime-local" value={actualEnd} onChange={(event) => setActualEnd(event.target.value)} /></label>
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        <div><button className="button primary small" disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button><button className="button secondary small" type="button" onClick={() => setEditing(false)}>Annuler</button></div>
+      </form> : <button className="button secondary small admin-delivery-edit-button" type="button" onClick={() => setEditing(true)}>Modifier prix, véhicule et horaires réels</button>}
+      <section className="admin-delivery-history"><h3>Historique des statuts</h3>{appointment.statusHistory.length ? appointment.statusHistory.map((item) => <div key={item.id}><StatusBadge status={item.status} /><span>{new Date(item.changedAt).toLocaleString('fr-FR')}</span><small>{item.changedByName || 'Système / compte utilisateur'}{item.note ? ` · ${item.note}` : ''}</small></div>) : <p>Aucun historique antérieur n’est disponible. Les changements futurs seront conservés.</p>}</section>
+      <section className="admin-delivery-history"><h3>Incidents, plaintes et évaluations liés</h3>{loading ? <p>Chargement…</p> : records.length ? records.map((record) => <div key={record.id}><strong>{record.title}</strong><span>{record.record_type}</span><small>{Object.entries(record.data).map(([key, value]) => `${key.replaceAll('_', ' ')} : ${String(value)}`).join(' · ')}</small></div>) : <p>Aucun incident, plainte, dépense ou avis lié n’a été enregistré.</p>}</section>
+    </section>
+  </div>;
 }
 
 function TrackingCard({ job }: { job: Appointment }) {

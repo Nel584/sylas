@@ -21,6 +21,19 @@ const nowInBenin = () => {
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
 };
+const requiredText = (label, maxLength, minLength = 2) => z.string({
+  required_error: `${label} est obligatoire.`,
+  invalid_type_error: `${label} doit être du texte.`,
+}).trim()
+  .min(minLength, `${label} doit contenir au moins ${minLength} caractères.`)
+  .max(maxLength, `${label} ne peut pas dépasser ${maxLength} caractères.`);
+const requiredPhone = (label) => z.preprocess(
+  (value) => typeof value === 'string' ? value.trim().replace(/[\s()-]/g, '') : value,
+  z.string({
+    required_error: `${label} est obligatoire.`,
+    invalid_type_error: `${label} est invalide.`,
+  }).regex(/^\+?[0-9]{8,15}$/, `Saisissez un numéro de téléphone valide pour ${label.toLocaleLowerCase()}.`),
+);
 router.use(authenticate);
 
 const ownsAppointment = (user, appointment) => {
@@ -30,13 +43,28 @@ const ownsAppointment = (user, appointment) => {
   return false;
 };
 
+const omitPayment = (appointment) => {
+  const safeAppointment = { ...appointment };
+  delete safeAppointment.payment;
+  return safeAppointment;
+};
+
+const forAppointmentViewer = (user, appointment) => (
+  user.role === 'customer' || user.role === 'enterprise' || user.role === 'admin'
+    ? appointment
+    : omitPayment(appointment)
+);
+
 router.get('/', async (req, res, next) => {
   try {
     const params = req.user.role === 'admin'
       ? req.query
       : { ...req.query, [req.user.role === 'provider' ? 'provider' : 'customer']: req.user.sub };
     const { data } = await dataService.get('/appointments/', { params });
-    return res.json(unwrap(data));
+    const appointments = unwrap(data);
+    return res.json(Array.isArray(appointments)
+      ? appointments.map((appointment) => forAppointmentViewer(req.user, appointment))
+      : appointments);
   } catch (error) {
     return next(error);
   }
@@ -46,7 +74,7 @@ router.get('/:id', async (req, res, next) => {
   try {
     const { data } = await dataService.get(`/appointments/${req.params.id}/`);
     if (!ownsAppointment(req.user, data))     return res.status(403).json({ message: 'Vous ne pouvez pas accéder à cette livraison.' });
-    return res.json(data);
+    return res.json(forAppointmentViewer(req.user, data));
   } catch (error) {
     return next(error);
   }
@@ -57,11 +85,35 @@ router.post('/', async (req, res, next) => {
     if (req.user.role !== 'customer' && req.user.role !== 'enterprise') return res.status(403).json({ message: 'Seuls les particuliers et les entreprises peuvent créer une demande de livraison.' });
 
     const body = z.object({
-      service_id: z.string().uuid(),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-      address: z.string().trim().min(8).max(500),
+      service_id: z.string({ required_error: 'Choisissez un service de livraison.' }).uuid('Le service choisi est invalide.'),
+      date: z.string({ required_error: 'La date souhaitée est obligatoire.' }).regex(/^\d{4}-\d{2}-\d{2}$/, 'Saisissez une date valide.'),
+      time: z.string({ required_error: 'L’heure souhaitée est obligatoire.' }).regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Saisissez une heure valide.'),
+      pickup_contact_name: requiredText('Le nom de la personne qui remet le colis', 120),
+      pickup_contact_phone: requiredPhone('le téléphone de départ'),
+      pickup_city: requiredText('La ville de départ', 100),
+      pickup_district: requiredText('Le quartier de départ', 120),
+      pickup_address: requiredText('L’adresse ou le repère de départ', 500, 3),
+      recipient_name: requiredText('Le nom de la personne qui reçoit le colis', 120),
+      recipient_phone: requiredPhone('le téléphone d’arrivée'),
+      destination_city: requiredText('La ville d’arrivée', 100),
+      destination_district: requiredText('Le quartier d’arrivée', 120),
+      destination_address: requiredText('L’adresse ou le repère d’arrivée', 500, 3),
+      package_type: z.enum(['document', 'small', 'medium', 'large'], { required_error: 'Choisissez le type ou la taille du colis.' }),
       notes: z.string().trim().max(1000).optional().default(''),
+    }).superRefine((data, context) => {
+      const pickup = [data.pickup_city, data.pickup_district, data.pickup_address]
+        .map((part) => part.trim().toLocaleLowerCase())
+        .join('|');
+      const destination = [data.destination_city, data.destination_district, data.destination_address]
+        .map((part) => part.trim().toLocaleLowerCase())
+        .join('|');
+      if (pickup === destination) {
+        context.addIssue({
+          code: 'custom',
+          path: ['destination_address'],
+          message: 'L’adresse d’arrivée doit être différente de l’adresse de départ.',
+        });
+      }
     }).parse(req.body);
 
     const { data: service } = await dataService.get(`/services/${body.service_id}/`);
@@ -71,15 +123,19 @@ router.post('/', async (req, res, next) => {
       ...body,
       customer_id: req.user.sub,
       provider_id: service.provider,
-    });
+      address: `${body.destination_address}, ${body.destination_district}, ${body.destination_city}`,
+    }, { headers: { 'X-Status-Actor': req.user.sub } });
 
-    req.app.get('io').to(`user:${service.provider}`).emit('notification', { type: 'booking_created', appointment: data });
+    req.app.get('io').to(`user:${service.provider}`).emit('notification', {
+      type: 'booking_created',
+      appointment: omitPayment(data),
+    });
     await sendEmail({
       to: data.provider_email,
       subject: 'Nouvelle demande de livraison Sylas',
       text: `Une nouvelle demande pour le service ${data.service_title} vous attend dans votre espace livreur.`,
     });
-    return res.status(201).json(data);
+    return res.status(201).json(forAppointmentViewer(req.user, data));
   } catch (error) {
     if (error.response?.status === 400 && error.response?.data?.non_field_errors) {
       return res.status(409).json({ message: error.response.data.non_field_errors[0] });
@@ -90,7 +146,7 @@ router.post('/', async (req, res, next) => {
 
 router.patch('/:id/status', async (req, res, next) => {
   try {
-    const status = z.enum(['confirmed', 'in_progress', 'completion_requested', 'completed', 'cancelled']).parse(req.body.status);
+    const status = z.enum(['confirmed', 'in_progress', 'completion_requested', 'completed', 'failed', 'cancelled']).parse(req.body.status);
     const { data: current } = await dataService.get(`/appointments/${req.params.id}/`);
 
     if (!ownsAppointment(req.user, current)) return res.status(403).json({ message: 'Vous ne pouvez pas modifier cette livraison.' });
@@ -104,17 +160,22 @@ router.patch('/:id/status', async (req, res, next) => {
       return res.status(409).json({ message: 'Vous ne pouvez pas démarrer la livraison avant l’heure prévue.' });
     }
 
-    const { data } = await dataService.patch(`/appointments/${req.params.id}/`, { status });
-    const notification = { type: 'booking_status', appointment: data };
+    const statusUpdate = { status };
+    if (status === 'in_progress') statusUpdate.actual_start_at = new Date().toISOString();
+    if (status === 'completed' || status === 'completion_requested') statusUpdate.actual_end_at = current.actual_end_at ?? new Date().toISOString();
+    const { data } = await dataService.patch(`/appointments/${req.params.id}/`, statusUpdate, {
+      headers: { 'X-Status-Actor': req.user.sub },
+    });
     const io = req.app.get('io');
-    io.to(`user:${current.customer_id}`).emit('notification', notification);
-    io.to(`user:${current.provider_id}`).emit('notification', notification);
+    io.to(`user:${current.customer_id}`).emit('notification', { type: 'booking_status', appointment: data });
+    io.to(`user:${current.provider_id}`).emit('notification', { type: 'booking_status', appointment: omitPayment(data) });
 
     const statusLabels = {
       confirmed: 'confirmée',
       in_progress: 'en cours',
       completion_requested: 'en attente de confirmation',
       completed: 'terminée',
+      failed: 'échouée',
       cancelled: 'annulée',
     };
     const statusLabel = statusLabels[status];
@@ -144,7 +205,7 @@ router.patch('/:id/status', async (req, res, next) => {
         }),
       ]);
     }
-    return res.json(data);
+    return res.json(forAppointmentViewer(req.user, data));
   } catch (error) {
     return next(error);
   }

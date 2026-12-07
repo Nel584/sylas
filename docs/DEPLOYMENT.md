@@ -23,12 +23,11 @@ Set strong, independent values for:
 - `INTERNAL_SERVICE_KEY`
 - `JWT_SECRET`
 - `DJANGO_SECRET_KEY`
-- `TWILIO_ACCOUNT_SID`
-- `TWILIO_AUTH_TOKEN`
-- `TWILIO_FROM_NUMBER`
+
+Twilio credentials are optional for the current website signup flow, which creates the account and opens its workspace directly. Add them only if you continue using the legacy SMS verification endpoint.
 
 Keep Django inaccessible from the public internet. Only the gateway should call `/internal/*`, using `X-Internal-Key` over a private network.
-Configure the Twilio credentials and an SMS-enabled sender on the gateway for signup verification. Normal sign-in uses email and password and does not depend on Twilio. Store provider credentials as secrets, never in the frontend.
+Normal signup and sign-in use email and password and do not depend on Twilio. Store any provider credentials as secrets, never in the frontend.
 Existing accounts created before password-based signup need a one-time password reset; configure SMTP if those users need to reset through email.
 
 ## PaaS topology

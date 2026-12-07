@@ -1,4 +1,4 @@
-import { BarChart3, Bell, Bike, Building2, CalendarDays, ChartNoAxesCombined, ChevronDown, Clock3, FilePlus2, Home, LifeBuoy, LogOut, MapPin, Menu, PackageCheck, Settings, UserRound, UsersRound, WalletCards, X } from 'lucide-react';
+import { BarChart3, Bell, Bike, Building2, CalendarDays, ChartNoAxesCombined, ChevronDown, ClipboardList, Clock3, FilePlus2, Home, LifeBuoy, LogOut, MapPin, Menu, PackageCheck, Settings, UserRound, UsersRound, WalletCards, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import BrandName from '../components/BrandName';
@@ -33,8 +33,12 @@ export default function DashboardLayout() {
       ]
     : customerWorkspace
     ? [
-        { to: '/app/customer', icon: Home, label: 'Overview' },
-        { to: '/app/appointments', icon: CalendarDays, label: 'My appointments' },
+        { to: '/app/customer', icon: Home, label: 'Tableau de bord' },
+        { to: '/app/customer/create', icon: FilePlus2, label: 'Créer une livraison' },
+        { to: '/app/customer/deliveries', icon: CalendarDays, label: 'Mes livraisons' },
+        { to: '/app/customer/payments', icon: WalletCards, label: 'Mes paiements' },
+        { to: '/app/customer/profile', icon: UserRound, label: 'Mon profil' },
+        { to: '/app/customer/help', icon: LifeBuoy, label: 'Aide et assistance' },
       ]
     : user.role === 'provider'
       ? [
@@ -57,6 +61,7 @@ export default function DashboardLayout() {
           { to: '/app/admin/tracking', icon: MapPin, label: 'Suivi des livraisons' },
           { to: '/app/admin/payments', icon: WalletCards, label: 'Paiements et factures' },
           { to: '/app/admin/analytics', icon: ChartNoAxesCombined, label: 'Statistiques et rapports' },
+          { to: '/app/admin/operations', icon: ClipboardList, label: 'Incidents et registres' },
         ];
 
   const signOut = () => {
@@ -72,7 +77,7 @@ export default function DashboardLayout() {
         {user.role !== 'provider' && <div className="workspace-chip"><span className="avatar">{user.avatar}</span><div><strong>{user.name}</strong><small>{isEnterprise ? 'Espace entreprise' : customerWorkspace ? 'Espace client' : 'Administration'}</small></div></div>}
         <nav className="sidebar-nav">
           <span className="sidebar-label">{user.role === 'provider' ? 'Mon espace livreur' : isEnterprise ? 'Espace entreprise' : 'Mon espace'}</span>
-          {links.map(({ to, icon: Icon, label }) => <NavLink key={to} to={to} end={to === '/app/provider' || to === '/app/admin' || to === '/app/admin/users' || to === '/app/enterprise' || to === '/app/admin/deliveries' || to === '/app/admin/deliveries/new'} onClick={() => setOpen(false)}><Icon size={19} /><span>{label}</span></NavLink>)}
+          {links.map(({ to, icon: Icon, label }) => <NavLink key={to} to={to} end={to === '/app/customer' || to === '/app/provider' || to === '/app/admin' || to === '/app/admin/users' || to === '/app/enterprise' || to === '/app/admin/deliveries' || to === '/app/admin/deliveries/new'} onClick={() => setOpen(false)}><Icon size={19} /><span>{label}</span></NavLink>)}
           {user.role === 'provider' && <button className="provider-sidebar-logout" onClick={() => setLogoutConfirmOpen(true)}><LogOut size={19} /><span>Se déconnecter</span></button>}
         </nav>
         {(user.role === 'provider' || isEnterprise) && <Link className="provider-help-card" to={isEnterprise ? '/contact' : '/app/provider/aide'}><LifeBuoy size={28} /><strong>Besoin d’aide ?</strong><span>Notre équipe est là pour vous accompagner.</span><small>Contacter le support</small></Link>}

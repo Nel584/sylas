@@ -5,7 +5,8 @@ import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
 import { apiRequest, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
-import { money, prettyDate } from '../lib/format';
+import { supportEmail } from '../lib/contactInfo';
+import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
 import type { Appointment, AppointmentStatus, WithdrawalRequest } from '../lib/types';
 
 const emptyService = {
@@ -96,23 +97,23 @@ export default function ProviderPage() {
   const completedJobs = appointments.filter((item) => item.status === 'completed');
   const historyJobs = appointments.filter((item) => ['completed', 'cancelled'].includes(item.status))
     .sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
-  const totalRevenue = earnings?.completedTotal ?? completedJobs.reduce((sum, item) => sum + item.amount, 0);
+  const totalRevenue = earnings?.completedTotal ?? completedJobs.reduce((sum, item) => sum + (item.amount ?? 0), 0);
   const availableBalance = earnings?.availableBalance ?? 0;
   const reviewCount = Math.max(0, ...providerServices.map((service) => service.reviews));
   const now = new Date();
   const monthRevenue = completedJobs
     .filter((job) => job.date.slice(0, 7) === `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
-    .reduce((sum, job) => sum + job.amount, 0);
+    .reduce((sum, job) => sum + (job.amount ?? 0), 0);
   const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const todayRevenue = completedJobs
     .filter((job) => job.date === todayKey)
-    .reduce((sum, job) => sum + job.amount, 0);
+    .reduce((sum, job) => sum + (job.amount ?? 0), 0);
   const recentDailyRevenue = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - index));
     const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     return {
       dateKey,
-      amount: completedJobs.filter((job) => job.date === dateKey).reduce((sum, job) => sum + job.amount, 0),
+      amount: completedJobs.filter((job) => job.date === dateKey).reduce((sum, job) => sum + (job.amount ?? 0), 0),
     };
   });
   const recentRevenue = recentDailyRevenue.reduce((sum, day) => sum + day.amount, 0);
@@ -299,7 +300,7 @@ export default function ProviderPage() {
           <details><summary>Où consulter la valeur de mes prestations ?</summary><p>La page « Mes revenus » additionne les montants des courses confirmées comme terminées. Les retraits ne sont pas gérés ici.</p></details>
           <details><summary>Comment mettre à jour mon profil ?</summary><p>Les informations affichées viennent du compte actuellement enregistré. Contactez l’assistance pour toute correction.</p></details>
         </div></section>
-        <section className="panel provider-contact-panel"><PanelTitle icon={LifeBuoy} title="Nous contacter" /><p>Notre équipe peut vous aider pour votre compte ou une course.</p><a href="tel:+2290167891010">+229 01 67 89 10 10</a><a href="mailto:Sylas08@outlook.fr?subject=Assistance%20livreur%20Sylas">Sylas08@outlook.fr</a><Link className="button primary" to="/contact">Ouvrir la page contact <ArrowRight size={17} /></Link></section>
+        <section className="panel provider-contact-panel"><PanelTitle icon={LifeBuoy} title="Nous contacter" /><p>Notre équipe peut vous aider pour votre compte ou une course.</p><a href="tel:+2290167891010">+229 01 67 89 10 10</a><a href={`mailto:${supportEmail}?subject=Assistance%20livreur%20Sylas`}>{supportEmail}</a><Link className="button primary" to="/contact">Ouvrir la page contact <ArrowRight size={17} /></Link></section>
       </div>}
     </div>
   );
@@ -319,9 +320,10 @@ function EmptyState({ title, text }: { title: string; text: string }) {
 }
 
 function ProviderJobCard({ job, updating, onTransition, compact = false }: { job: Appointment; updating: boolean; onTransition: (id: string, status: AppointmentStatus) => void; compact?: boolean }) {
+  const packageLabel = packageTypeLabel(job.packageType);
   return <article className={compact ? 'provider-job-card compact' : 'provider-job-card'}>
     <div className="provider-job-heading"><div><strong>{job.serviceTitle}</strong><small>#{job.id} · Client : {job.customer}</small></div><StatusBadge status={job.status} /></div>
-    <div className="provider-job-details"><span><MapPin size={15} />{job.address}</span><span><CalendarDays size={15} />{prettyDate(job.date)} · {job.time}</span></div>
+    <div className="provider-job-details"><span><MapPin size={15} />{job.pickupContactName ? `Départ : ${formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)} · ${job.pickupContactName} · ${job.pickupContactPhone}` : job.address}</span>{job.pickupContactName && <span><MapPin size={15} />Arrivée : {formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)} · {job.recipientName} · {job.recipientPhone}</span>}{job.pickupContactName && <span><PackageCheck size={15} />{packageLabel}</span>}{job.notes && <span>{job.notes}</span>}<span><CalendarDays size={15} />{prettyDate(job.date)} · {job.time}</span></div>
     <div className="provider-job-footer"><strong>{money(job.amount)}</strong><div>
       {job.status === 'pending' && <><button className="button primary small" disabled={updating} onClick={() => onTransition(job.id, 'confirmed')}><Check size={15} />Accepter</button><button className="button danger small" disabled={updating} onClick={() => onTransition(job.id, 'cancelled')}>Refuser</button></>}
       {job.status === 'confirmed' && <><button className="button primary small" disabled={updating} onClick={() => onTransition(job.id, 'in_progress')}>Démarrer</button><button className="button danger small" disabled={updating} onClick={() => onTransition(job.id, 'cancelled')}>Annuler</button></>}
@@ -332,7 +334,10 @@ function ProviderJobCard({ job, updating, onTransition, compact = false }: { job
 }
 
 function HistoryRow({ job }: { job: Appointment }) {
-  return <article className="provider-history-row"><span className="provider-history-icon">{job.status === 'completed' ? <Check size={19} /> : <X size={19} />}</span><div><strong>{job.serviceTitle}</strong><small>{job.customer} · {job.address}</small><small>{prettyDate(job.date)} · {job.time}</small></div><strong>{money(job.amount)}</strong><StatusBadge status={job.status} /></article>;
+  const address = job.pickupContactName
+    ? `${formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)} → ${formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)}`
+    : job.address;
+  return <article className="provider-history-row"><span className="provider-history-icon">{job.status === 'completed' ? <Check size={19} /> : <X size={19} />}</span><div><strong>{job.serviceTitle}</strong><small>{job.customer} · {address}</small><small>{prettyDate(job.date)} · {job.time}</small></div><strong>{money(job.amount)}</strong><StatusBadge status={job.status} /></article>;
 }
 
 function SettingsRow({ label, value }: { label: string; value: ReactNode }) {

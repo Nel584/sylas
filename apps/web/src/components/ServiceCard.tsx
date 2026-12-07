@@ -33,8 +33,8 @@ export default function ServiceCard({ service, compact = false }: { service: Ser
         {!compact && <p>{service.description}</p>}
         <div className="service-meta"><span><Clock size={15} /> {service.duration}</span><span><MapPin size={15} /> {service.city}</span></div>
         <div className="service-card-footer">
-          <div><small>From</small><strong>{money(service.price)}</strong><span>/ {service.priceUnit}</span></div>
-          <button className="button primary small" onClick={book}>Book now</button>
+          <div><small>Dès</small><strong>{money(service.price)}</strong><span>/ {service.priceUnit}</span></div>
+          <button className="button primary small" onClick={book}>Réserver</button>
         </div>
       </div>
     </article>

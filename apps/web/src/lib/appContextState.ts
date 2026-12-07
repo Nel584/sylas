@@ -1,21 +1,29 @@
 import { createContext } from 'react';
-import type { Analytics, Appointment, AppointmentStatus, Category, Notification, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, MobileMoneyPayment, Notification, PackageType, Service, User } from './types';
 
 interface BookingInput {
   service: Service;
   date: string;
   time: string;
-  address: string;
+  pickupContactName: string;
+  pickupContactPhone: string;
+  pickupCity: string;
+  pickupDistrict: string;
+  pickupAddress: string;
+  recipientName: string;
+  recipientPhone: string;
+  destinationCity: string;
+  destinationDistrict: string;
+  destinationAddress: string;
+  packageType: PackageType;
   notes?: string;
 }
 
-export type AuthOtpRequestInput = {
-  flow: 'register';
+export type RegistrationInput = {
   email: string;
   password: string;
   role: 'customer' | 'provider' | 'enterprise';
   name?: string;
-  phone: string;
 };
 
 interface ServiceInput {
@@ -44,6 +52,7 @@ export interface AppContextValue {
   initializing: boolean;
   loading: boolean;
   appointments: Appointment[];
+  payments: MobileMoneyPayment[];
   services: Service[];
   categories: Category[];
   providerServices: Service[];
@@ -52,8 +61,7 @@ export interface AppContextValue {
   selectedService: Service | null;
   toast: string | null;
   login: (input: { email: string; password: string }) => Promise<User>;
-  requestAuthOtp: (input: AuthOtpRequestInput) => Promise<{ requestId: string; phoneHint: string | null }>;
-  verifyAuthOtp: (requestId: string, code: string) => Promise<User>;
+  register: (input: RegistrationInput) => Promise<User>;
   logout: () => void;
   refreshData: () => Promise<void>;
   openBooking: (service: Service) => void;

@@ -8,8 +8,13 @@ import HomePage from './pages/HomePage';
 import DashboardPage from './pages/DashboardPage';
 import ProviderPage from './pages/ProviderPage';
 import AdminPage from './pages/AdminPage';
+import AdminOperationsPage from './pages/AdminOperationsPage';
 import EnterprisePage from './pages/EntreprisePage';
 import AppointmentsPage from './pages/AppointmentsPage';
+import CustomerCreatePage from './pages/CustomerCreatePage';
+import CustomerPaymentsPage from './pages/CustomerPaymentsPage';
+import CustomerProfilePage from './pages/CustomerProfilePage';
+import CustomerHelpPage from './pages/CustomerHelpPage';
 import AuthPage from './pages/AuthPage';
 import PasswordRecoveryPage from './pages/PasswordRecoveryPage';
 import AboutPage from './pages/AboutPage';
@@ -46,7 +51,7 @@ export default function App() {
       <Routes>
         <Route element={<MainLayout />}>
           <Route index element={<HomePage />} />
-          <Route path="services" element={<Navigate to="/tarifs#tarifs-services" replace />} />
+          <Route path="services" element={<Navigate to="/tarifs#tarifs" replace />} />
           <Route path="tarifs" element={<TariffsPage />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="contact" element={<ContactPage />} />
@@ -57,6 +62,11 @@ export default function App() {
         <Route path="app" element={<RequireAuth><DashboardLayout /></RequireAuth>}>
           <Route index element={<WorkspaceHome />} />
           <Route path="customer" element={<RoleGate roles={['customer']}><DashboardPage /></RoleGate>} />
+          <Route path="customer/create" element={<RoleGate roles={['customer']}><CustomerCreatePage /></RoleGate>} />
+          <Route path="customer/deliveries" element={<RoleGate roles={['customer']}><AppointmentsPage /></RoleGate>} />
+          <Route path="customer/payments" element={<RoleGate roles={['customer']}><CustomerPaymentsPage /></RoleGate>} />
+          <Route path="customer/profile" element={<RoleGate roles={['customer']}><CustomerProfilePage /></RoleGate>} />
+          <Route path="customer/help" element={<RoleGate roles={['customer']}><CustomerHelpPage /></RoleGate>} />
           <Route path="appointments" element={<RoleGate roles={['customer']}><AppointmentsPage /></RoleGate>} />
           <Route path="enterprise" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
           <Route path="enterprise/profile" element={<RoleGate roles={['enterprise']}><EnterprisePage /></RoleGate>} />
@@ -82,6 +92,7 @@ export default function App() {
           <Route path="admin/tracking" element={<RoleGate roles={['admin']}><AdminPage /></RoleGate>} />
           <Route path="admin/payments" element={<RoleGate roles={['admin']}><AdminPage /></RoleGate>} />
           <Route path="admin/analytics" element={<RoleGate roles={['admin']}><AdminPage /></RoleGate>} />
+          <Route path="admin/operations" element={<RoleGate roles={['admin']}><AdminOperationsPage /></RoleGate>} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

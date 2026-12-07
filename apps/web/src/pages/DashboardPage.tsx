@@ -1,36 +1,106 @@
-import { ArrowRight, CalendarCheck2, Clock3, MapPin, ShieldCheck, WalletCards } from 'lucide-react';
+import { ArrowRight, Bike, CalendarDays, CheckCircle2, Clock3, MapPin, PackageCheck, WalletCards } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useApp } from '../lib/useApp';
-import { money, prettyDate } from '../lib/format';
-import StatusBadge from '../components/StatusBadge';
+import BrandName from '../components/BrandName';
 import ServiceCard from '../components/ServiceCard';
+import StatusBadge from '../components/StatusBadge';
+import { useApp } from '../lib/useApp';
+import { formatAddress, money, prettyDate } from '../lib/format';
+import type { Appointment } from '../lib/types';
+
+const activeStatuses = ['confirmed', 'in_progress'];
+const trackableStatuses = ['pending', ...activeStatuses, 'completion_requested'];
 
 export default function DashboardPage() {
-  const { user, appointments, services, loading } = useApp();
+  const { user, appointments, payments, services, loading } = useApp();
   if (!user) return null;
 
-  const sorted = [...appointments].sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
-  const upcoming = sorted.filter((item) => ['pending', 'confirmed', 'in_progress', 'completion_requested'].includes(item.status));
+  const pending = appointments.filter((item) => item.status === 'pending');
+  const inProgress = appointments.filter((item) => activeStatuses.includes(item.status));
+  const awaitingConfirmation = appointments.filter((item) => item.status === 'completion_requested');
   const completed = appointments.filter((item) => item.status === 'completed');
-  const next = upcoming[0];
-  const totalSpent = completed.reduce((sum, item) => sum + item.amount, 0);
+  const recent = [...appointments].sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`)).slice(0, 4);
+  const trackable = [...appointments]
+    .filter((item) => trackableStatuses.includes(item.status))
+    .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
+  const featured = trackable[0] ?? recent[0];
+  const paidTotal = payments.filter((payment) => payment.status === 'paid').reduce((total, payment) => total + payment.amount, 0);
+  const dueTotal = payments
+    .filter((payment) => payment.status === 'pending' && payment.appointmentStatus !== 'cancelled')
+    .reduce((total, payment) => total + payment.amount, 0);
 
   return (
-    <div className="dashboard-page">
-      <div className="page-heading"><div><span className="eyebrow">Customer workspace</span><h1>Welcome, {user.name.split(' ')[0]}.</h1><p>Your dashboard only contains appointments owned by your authenticated customer account.</p></div><Link className="button primary" to="/tarifs#tarifs">View delivery rates <ArrowRight size={18} /></Link></div>
-      <div className="metric-grid customer-metrics">
-        <div className="metric-card"><span className="metric-icon"><CalendarCheck2 /></span><div><small>Upcoming visits</small><strong>{upcoming.length}</strong><span>{next ? `Next: ${prettyDate(next.date)}` : 'Nothing scheduled'}</span></div></div>
-        <div className="metric-card"><span className="metric-icon"><WalletCards /></span><div><small>Total completed value</small><strong>{money(totalSpent)}</strong><span>Across {completed.length} completed visit{completed.length === 1 ? '' : 's'}</span></div></div>
-      </div>
-
-      <section className="panel next-appointment-panel">
-        <div className="panel-heading"><div><span className="eyebrow">Next appointment</span><h2>{next?.serviceTitle ?? 'No upcoming visit'}</h2></div>{next && <StatusBadge status={next.status} />}</div>
-        {next ? <><div className="appointment-hero"><div className="appointment-date"><strong>{new Date(`${next.date}T00:00:00`).getDate()}</strong><span>{new Date(`${next.date}T00:00:00`).toLocaleString('en', { month: 'short' })}</span></div><div className="appointment-info"><div><Clock3 size={18} /><span>Arrival window</span><strong>{next.time}</strong></div><div><MapPin size={18} /><span>Service address</span><strong>{next.address}</strong></div></div></div><div className="provider-strip"><span className="avatar">{next.provider.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><div><small>Assigned provider</small><strong>{next.provider} <ShieldCheck size={15} /></strong></div><Link className="button secondary small" to="/app/appointments">Manage appointment</Link></div></> : <div className="empty-state"><p>Choose a service from the marketplace when you are ready.</p><Link className="button secondary" to="/tarifs#tarifs">View delivery rates</Link></div>}
+    <div className="dashboard-page provider-page customer-dashboard">
+      <section className="provider-page-hero provider-page-hero-dashboard customer-page-hero">
+        <div>
+          <span className="eyebrow">Espace client <BrandName /></span>
+          <h1>Bonjour {user.name.split(' ')[0]} !</h1>
+          <p>Créez une livraison, suivez son avancement et consultez vos paiements.</p>
+          <Link className="provider-hero-cta" to="/app/customer/create"><span><PackageCheck size={17} /></span>Créer une livraison <ArrowRight size={16} /></Link>
+        </div>
+        <img src="/images/sylas-home-courier.png" alt="Livreur Sylas prêt à effectuer une livraison" />
       </section>
 
-      <section className="panel appointments-panel"><div className="panel-heading"><div><span className="eyebrow">Your service records</span><h2>Recent appointments</h2></div><Link className="text-link" to="/app/appointments">View all <ArrowRight size={16} /></Link></div><div className="table-wrap"><table><thead><tr><th>Appointment</th><th>Provider</th><th>Date</th><th>Status</th><th>Amount</th></tr></thead><tbody>{appointments.slice(0, 5).map((item) => <tr key={item.id}><td><strong>{item.serviceTitle}</strong><small>{item.id}</small></td><td>{item.provider}</td><td>{prettyDate(item.date)}<small>{item.time}</small></td><td><StatusBadge status={item.status} /></td><td>{money(item.amount)}</td></tr>)}</tbody></table>{!loading && appointments.length === 0 && <div className="empty-state table-empty"><h3>No appointments yet</h3><p>Your first booking will appear here after the API accepts it.</p></div>}</div></section>
+      <div className="provider-metric-grid customer-metric-grid">
+        <Metric icon={Bike} label="Livraisons en attente" value={pending.length} detail="En attente d’un livreur" to="/app/customer/deliveries" />
+        <Metric icon={PackageCheck} label="Livraisons en cours" value={inProgress.length} detail="Acceptées ou en cours" to="/app/customer/deliveries" />
+        <Metric icon={Clock3} label="Livrées, à confirmer" value={awaitingConfirmation.length} detail="Confirmation du client requise" to="/app/customer/deliveries" />
+        <Metric icon={CheckCircle2} label="Livraisons terminées" value={completed.length} detail="Historique de vos livraisons" to="/app/customer/deliveries" />
+        <Metric icon={WalletCards} label="Payé / restant dû" value={`${money(paidTotal)} / ${money(dueTotal)}`} detail="Seules les transactions confirmées sont payées" to="/app/customer/payments" />
+      </div>
 
-      <section className="dashboard-section"><div className="panel-heading"><div><span className="eyebrow">Available now</span><h2>Book another service</h2></div></div><div className="service-grid compact-grid">{services.slice(0, 3).map((service) => <ServiceCard key={service.id} service={service} compact />)}</div></section>
+      <div className="provider-dashboard-grid customer-dashboard-grid">
+        <section className="panel provider-list-panel">
+          <PanelTitle icon={Bike} title="Services disponibles" action="/app/customer/create" actionLabel="Créer une livraison" />
+          {services.length ? <div className="service-grid compact-grid customer-service-grid">{services.slice(0, 3).map((service) => <ServiceCard key={service.id} service={service} compact />)}</div> : !loading && <EmptyState title="Aucun service disponible" text="Les nouveaux services apparaîtront ici dès qu’ils seront publiés." />}
+        </section>
+
+        <div className="provider-dashboard-side">
+          <section className="panel provider-list-panel customer-next-panel">
+            <PanelTitle icon={CalendarDays} title={trackable.length ? 'Ma livraison à suivre' : 'Ma livraison la plus récente'} action="/app/customer/deliveries" actionLabel="Tout voir" />
+            {featured ? <AppointmentCard appointment={featured} /> : <EmptyState title="Aucune livraison pour le moment" text="Choisissez un service pour créer votre première demande." />}
+            {!featured && <Link className="button primary small customer-book-link" to="/app/customer/create">Créer une livraison <ArrowRight size={15} /></Link>}
+          </section>
+          <section className="panel provider-location-card customer-address-card">
+            <PanelTitle icon={MapPin} title="Adresse de la livraison" />
+            <div className="customer-address-map"><MapPin size={23} /><strong>{featured?.address || user.city || 'Votre adresse'}</strong></div>
+            <small>{featured ? 'Adresse communiquée pour cette livraison.' : 'L’adresse sera affichée après votre réservation.'}</small>
+          </section>
+        </div>
+      </div>
+
+      <section className="panel provider-list-panel">
+        <PanelTitle icon={Clock3} title="Activité récente" action="/app/customer/deliveries" actionLabel="Voir mes livraisons" />
+        {recent.length ? <div className="provider-recent-list customer-recent-list">{recent.map((appointment) => <ActivityRow key={appointment.id} appointment={appointment} />)}</div> : <EmptyState title="Aucune activité récente" text="Vos demandes de livraison et leurs changements de statut apparaîtront ici." />}
+      </section>
     </div>
   );
+}
+
+function Metric({ icon: Icon, label, value, detail, to }: { icon: typeof Bike; label: string; value: string | number; detail: string; to: string }) {
+  return <Link className="provider-metric-card" to={to}><span className="provider-metric-icon"><Icon size={23} /></span><div><small>{label}</small><strong>{value}</strong><span>{detail}</span></div><ArrowRight className="provider-metric-arrow" size={18} /></Link>;
+}
+
+function PanelTitle({ icon: Icon, title, action, actionLabel }: { icon: typeof Bike; title: string; action?: string; actionLabel?: string }) {
+  return <div className="provider-panel-title"><h2><Icon size={20} />{title}</h2>{action && <Link to={action}>{actionLabel} <ArrowRight size={15} /></Link>}</div>;
+}
+
+function EmptyState({ title, text }: { title: string; text: string }) {
+  return <div className="provider-empty-state"><PackageCheck size={29} /><strong>{title}</strong><p>{text}</p></div>;
+}
+
+function AppointmentCard({ appointment }: { appointment: Appointment }) {
+  return <article className="provider-job-card customer-appointment-card">
+    <div className="provider-job-heading"><div><strong>{appointment.serviceTitle}</strong><small>Livraison #{appointment.id.slice(0, 8)}</small></div><StatusBadge status={appointment.status} customerView /></div>
+    <div className="provider-job-details"><span><CalendarDays size={15} />{prettyDate(appointment.date)} · {appointment.time}</span><span><MapPin size={15} />{appointment.pickupContactName ? `${formatAddress(appointment.pickupAddress, appointment.pickupDistrict, appointment.pickupCity)} → ${formatAddress(appointment.destinationAddress, appointment.destinationDistrict, appointment.destinationCity)}` : appointment.address}</span><span><Bike size={15} />Livreur : {appointment.provider}</span></div>
+    <div className="provider-job-footer"><strong>{money(appointment.amount)}</strong><Link className="button secondary small" to="/app/customer/deliveries">Voir le détail <ArrowRight size={14} /></Link></div>
+  </article>;
+}
+
+function ActivityRow({ appointment }: { appointment: Appointment }) {
+  return <article className="provider-history-row customer-activity-row">
+    <span className="provider-history-icon"><PackageCheck size={18} /></span>
+    <div><strong>{appointment.serviceTitle}</strong><small>{prettyDate(appointment.date)} · {appointment.time}</small></div>
+    <strong>{money(appointment.amount)}</strong>
+    <StatusBadge status={appointment.status} customerView />
+  </article>;
 }

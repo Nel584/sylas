@@ -1,16 +1,26 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { io } from 'socket.io-client';
-import type { Analytics, Appointment, AppointmentStatus, Category, Notification, Service, User } from './types';
-import { apiRequest, mapAnalytics, mapAppointment, mapCategory, mapService, mapUser } from './api';
+import type { Analytics, Appointment, AppointmentStatus, Category, MobileMoneyPayment, Notification, Service, User } from './types';
+import { apiRequest, mapAnalytics, mapAppointment, mapCategory, mapMobileMoneyPayment, mapService, mapUser } from './api';
 import { AppContext } from './appContextState';
-import type { AuthOtpRequestInput } from './appContextState';
+import type { RegistrationInput } from './appContextState';
 import { statusLabel } from './format';
 
 interface BookingInput {
   service: Service;
   date: string;
   time: string;
-  address: string;
+  pickupContactName: string;
+  pickupContactPhone: string;
+  pickupCity: string;
+  pickupDistrict: string;
+  pickupAddress: string;
+  recipientName: string;
+  recipientPhone: string;
+  destinationCity: string;
+  destinationDistrict: string;
+  destinationAddress: string;
+  packageType: 'document' | 'small' | 'medium' | 'large';
   notes?: string;
 }
 
@@ -39,6 +49,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [initializing, setInitializing] = useState(true);
   const [loading, setLoading] = useState(false);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [payments, setPayments] = useState<MobileMoneyPayment[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [providerServices, setProviderServices] = useState<Service[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -62,8 +73,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadRoleData = useCallback(async (activeUser: User) => {
-    const appointmentRows = await apiRequest<Array<Record<string, unknown>>>('/appointments');
+    const [appointmentRows, paymentRows] = await Promise.all([
+      apiRequest<Array<Record<string, unknown>>>('/appointments'),
+      activeUser.role === 'customer' || activeUser.role === 'enterprise'
+        ? apiRequest<Array<Record<string, unknown>>>('/payments')
+        : Promise.resolve([]),
+    ]);
     setAppointments(appointmentRows.map(mapAppointment));
+    setPayments(paymentRows.map(mapMobileMoneyPayment));
 
     if (activeUser.role === 'provider') {
       const serviceRows = await apiRequest<Array<Record<string, unknown>>>('/services/mine');
@@ -156,20 +173,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return activeUser;
   };
 
-  const requestAuthOtp = async (input: AuthOtpRequestInput) => {
-    return apiRequest<{ requestId: string; phoneHint: string | null }>('/auth/otp/request', {
+  const register = async (input: RegistrationInput) => {
+    const result = await apiRequest<{ token: string; user: Record<string, unknown> }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify(input),
     });
-  };
-
-  const verifyAuthOtp = async (requestId: string, code: string) => {
-    const result = await apiRequest<{ token: string; user: Record<string, unknown> }>('/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ requestId, code }),
-    });
     const activeUser = await persistSession(result.token, result.user);
-    showToast('Bon retour sur Sylas.');
+    showToast('Votre compte Sylas est créé. Bienvenue !');
     return activeUser;
   };
 
@@ -178,21 +188,57 @@ export function AppProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('homeserve_user');
     setUser(null);
     setAppointments([]);
+    setPayments([]);
     setProviderServices([]);
     setAnalytics(null);
     setNotifications([]);
     showToast('Vous êtes déconnecté.');
   };
 
-  const bookService = async ({ service, date, time, address, notes = '' }: BookingInput) => {
+  const bookService = async ({
+    service,
+    date,
+    time,
+    pickupContactName,
+    pickupContactPhone,
+    pickupCity,
+    pickupDistrict,
+    pickupAddress,
+    recipientName,
+    recipientPhone,
+    destinationCity,
+    destinationDistrict,
+    destinationAddress,
+    packageType,
+    notes = '',
+  }: BookingInput) => {
     const raw = await apiRequest<Record<string, unknown>>('/appointments', {
       method: 'POST',
-      body: JSON.stringify({ service_id: service.id, date, time, address, notes }),
+      body: JSON.stringify({
+        service_id: service.id,
+        date,
+        time,
+        pickup_contact_name: pickupContactName,
+        pickup_contact_phone: pickupContactPhone,
+        pickup_city: pickupCity,
+        pickup_district: pickupDistrict,
+        pickup_address: pickupAddress,
+        recipient_name: recipientName,
+        recipient_phone: recipientPhone,
+        destination_city: destinationCity,
+        destination_district: destinationDistrict,
+        destination_address: destinationAddress,
+        package_type: packageType,
+        notes,
+      }),
     });
     const appointment = mapAppointment(raw);
     setAppointments((current) => [appointment, ...current]);
-    setSelectedService(null);
-    showToast('Votre demande a été envoyée au livreur.');
+    if (raw.payment && typeof raw.payment === 'object' && !Array.isArray(raw.payment)) {
+      const payment = mapMobileMoneyPayment(raw.payment as Record<string, unknown>);
+      setPayments((current) => [payment, ...current.filter((item) => item.id !== payment.id)]);
+    }
+    showToast('Votre demande de livraison a été enregistrée.');
     return appointment;
   };
 
@@ -246,6 +292,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     initializing,
     loading,
     appointments,
+    payments,
     services,
     categories,
     providerServices,
@@ -254,8 +301,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     selectedService,
     toast,
     login,
-    requestAuthOtp,
-    verifyAuthOtp,
+    register,
     logout,
     refreshData,
     openBooking: setSelectedService,

@@ -1,15 +1,16 @@
 import hmac
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models.functions import Lower
 from django.http import Http404, JsonResponse
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
-from .models import Appointment, AuthOtpChallenge, Category, EnterpriseProfile, Notification, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
-from .serializers import AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, NotificationSerializer, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
+from .models import AdminRecord, Appointment, AppointmentStatusHistory, AuthOtpChallenge, Category, EnterpriseProfile, MobileMoneyPayment, Notification, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
+from .serializers import AdminAppointmentOperationsInput, AdminRecordSerializer, AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, MobileMoneyPaymentSerializer, NotificationSerializer, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
 
 def health_view(_request):
     # Keep container health independent from DRF authentication, renderers,
@@ -163,6 +164,126 @@ class AdminUserListView(APIView):
         users = User.objects.exclude(role='admin').order_by('-created_at')
         return Response(UserSerializer(users, many=True).data)
 
+class AdminDriverAssignmentsView(APIView):
+    def get(self, request):
+        appointment_queryset = Appointment.objects.select_related(
+            'service', 'customer', 'provider', 'provider__provider_profile', 'payment',
+        ).order_by('-date', '-time', '-created_at')
+        assigned_providers = User.objects.filter(
+            role='provider',
+            provider_appointments__isnull=False,
+        ).select_related('provider_profile').prefetch_related(
+            Prefetch('provider_appointments', queryset=appointment_queryset, to_attr='assigned_appointments'),
+        ).distinct().order_by('name')
+        assigned_provider_ids = [provider.pk for provider in assigned_providers]
+
+        assigned_drivers = [{
+            'id': str(provider.pk),
+            'name': provider.name,
+            'phone': provider.phone,
+            'city': provider.city,
+            'rating': str(getattr(getattr(provider, 'provider_profile', None), 'rating', '')) or None,
+            'review_count': getattr(getattr(provider, 'provider_profile', None), 'review_count', 0),
+            'deliveries': AppointmentSerializer(provider.assigned_appointments, many=True).data,
+        } for provider in assigned_providers]
+
+        service_only_providers = User.objects.filter(
+            role='provider',
+            is_active=True,
+            services__is_active=True,
+        ).exclude(
+            pk__in=assigned_provider_ids,
+        ).annotate(
+            active_service_count=Count('services', filter=Q(services__is_active=True), distinct=True),
+        ).select_related('provider_profile').distinct().order_by('name')
+
+        service_only_drivers = [{
+            'id': str(provider.pk),
+            'name': provider.name,
+            'phone': provider.phone,
+            'city': provider.city,
+            'service_count': provider.active_service_count,
+        } for provider in service_only_providers]
+
+        return Response({
+            'assigned_drivers': assigned_drivers,
+            'service_only_drivers': service_only_drivers,
+        })
+
+
+class AdminRecordListCreateView(APIView):
+    def get(self, request):
+        queryset = AdminRecord.objects.select_related('appointment', 'subject_user', 'created_by')
+        record_type = request.query_params.get('type')
+        appointment_id = request.query_params.get('appointment_id')
+        subject_user_id = request.query_params.get('subject_user_id')
+        if record_type:
+            queryset = queryset.filter(record_type=record_type)
+        if appointment_id:
+            queryset = queryset.filter(appointment_id=appointment_id)
+        if subject_user_id:
+            queryset = queryset.filter(subject_user_id=subject_user_id)
+        return Response(AdminRecordSerializer(queryset, many=True).data)
+
+    def post(self, request):
+        serializer = AdminRecordSerializer(data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class AdminRecordDetailView(APIView):
+    def patch(self, request, record_id):
+        try:
+            record = AdminRecord.objects.select_related('appointment', 'subject_user').get(pk=record_id)
+        except AdminRecord.DoesNotExist as exc:
+            raise Http404 from exc
+        serializer = AdminRecordSerializer(record, data=request.data, partial=True, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    def delete(self, _request, record_id):
+        deleted, _ = AdminRecord.objects.filter(pk=record_id).delete()
+        if not deleted:
+            raise Http404
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AdminAppointmentOperationsView(APIView):
+    def patch(self, request, appointment_id):
+        body = AdminAppointmentOperationsInput(data=request.data, partial=True)
+        body.is_valid(raise_exception=True)
+        with transaction.atomic():
+            try:
+                appointment = Appointment.objects.select_for_update().select_related('service', 'customer', 'provider').get(pk=appointment_id)
+            except Appointment.DoesNotExist as exc:
+                raise Http404 from exc
+            for field, value in body.validated_data.items():
+                setattr(appointment, field, value)
+            appointment.save(update_fields=[*body.validated_data.keys(), 'updated_at'])
+        return Response(AppointmentSerializer(appointment, context={'request': request}).data)
+
+
+def _delete_admin_managed_users(users):
+    users = list(users)
+    if not users:
+        return 0
+
+    user_ids = [user.pk for user in users]
+    normalized_emails = [user.email.lower() for user in users]
+    Appointment.objects.filter(
+        Q(customer_id__in=user_ids)
+        | Q(provider_id__in=user_ids)
+        | Q(service__provider_id__in=user_ids),
+    ).delete()
+    WithdrawalRequest.objects.filter(provider_id__in=user_ids).delete()
+    AuthOtpChallenge.objects.annotate(normalized_email=Lower('email')).filter(
+        normalized_email__in=normalized_emails,
+    ).delete()
+    User.objects.filter(pk__in=user_ids).delete()
+    return len(user_ids)
+
 
 class AdminUserStatusView(APIView):
     def patch(self, request, user_id):
@@ -182,6 +303,30 @@ class AdminUserStatusView(APIView):
                     user.token_version += 1
                 user.save(update_fields=['is_active', 'token_version', 'updated_at'])
         return Response(UserSerializer(user).data)
+
+
+class AdminUserDeleteView(APIView):
+    def delete(self, _request, user_id):
+        with transaction.atomic():
+            try:
+                user = User.objects.select_for_update().get(pk=user_id)
+            except User.DoesNotExist as exc:
+                raise Http404 from exc
+            if user.role not in ['provider', 'customer', 'enterprise']:
+                return Response({'message': 'Ce type de compte ne peut pas être supprimé ici.'}, status=status.HTTP_403_FORBIDDEN)
+
+            _delete_admin_managed_users([user])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AdminUserDeleteAllView(APIView):
+    def delete(self, _request):
+        with transaction.atomic():
+            users = User.objects.select_for_update().filter(
+                role__in=['provider', 'customer', 'enterprise'],
+            )
+            deleted_count = _delete_admin_managed_users(users)
+        return Response({'deleted_count': deleted_count})
 
 
 class WithdrawalRequestListCreateView(APIView):
@@ -430,9 +575,17 @@ class ServiceViewSet(viewsets.ModelViewSet):
         return queryset
 
 class AppointmentViewSet(viewsets.ModelViewSet):
-    queryset = Appointment.objects.select_related('service', 'customer', 'provider', 'provider__provider_profile')
+    queryset = Appointment.objects.select_related('service', 'customer', 'provider', 'provider__provider_profile', 'payment')
     serializer_class = AppointmentSerializer
     filterset_fields = ['customer', 'provider', 'status', 'date']
+
+class CustomerPaymentListView(APIView):
+    def get(self, request):
+        customer_id = serializers.UUIDField().run_validation(request.query_params.get('customer_id'))
+        payments = MobileMoneyPayment.objects.select_related('appointment', 'appointment__service').filter(
+            appointment__customer_id=customer_id,
+        )
+        return Response(MobileMoneyPaymentSerializer(payments, many=True).data)
 
 class NotificationViewSet(viewsets.ModelViewSet):
     queryset = Notification.objects.select_related('user')
@@ -441,6 +594,87 @@ class NotificationViewSet(viewsets.ModelViewSet):
 
 class AnalyticsView(APIView):
     def get(self, request):
+        today = timezone.localdate()
+        start = serializers.DateField().run_validation(request.query_params.get('from') or today.replace(day=1))
+        end = serializers.DateField().run_validation(request.query_params.get('to') or today)
+        if start > end:
+            raise serializers.ValidationError({'from': 'La date de début doit précéder la date de fin.'})
+
+        def summarize(period_start, period_end):
+            jobs = list(Appointment.objects.filter(created_at__date__range=(period_start, period_end)).select_related('service'))
+            counts = {key: 0 for key, _ in Appointment.STATUS_CHOICES}
+            for job in jobs:
+                counts[job.status] = counts.get(job.status, 0) + 1
+            delivery_events = list(Appointment.objects.filter(
+                status='completed', actual_end_at__date__range=(period_start, period_end),
+            ).select_related('service'))
+            classified = [job for job in delivery_events if job.actual_end_at]
+            punctual = 0
+            late = 0
+            for job in classified:
+                expected = timezone.make_aware(datetime.combine(job.date, job.time)) + timedelta(minutes=job.service.duration_minutes)
+                if job.actual_end_at <= expected:
+                    punctual += 1
+                else:
+                    late += 1
+
+            all_records = list(AdminRecord.objects.all())
+            def record_event_date(record):
+                value = record.data.get('date') or record.data.get('starts_on') or record.data.get('started_at') or timezone.localdate(record.created_at).isoformat()
+                try:
+                    return date.fromisoformat(str(value)[:10])
+                except ValueError:
+                    return timezone.localdate(record.created_at)
+            records = [record for record in all_records if period_start <= record_event_date(record) <= period_end]
+            invoices = [record for record in all_records if record.record_type == 'invoice_payment']
+            billed_invoices = [record for record in invoices if period_start <= record_event_date(record) <= period_end]
+            paid_invoices = []
+            for record in invoices:
+                try:
+                    paid_on = date.fromisoformat(str(record.data.get('paid_date', ''))[:10])
+                except ValueError:
+                    continue
+                if period_start <= paid_on <= period_end:
+                    paid_invoices.append(record)
+            expenses = [record for record in records if record.record_type in {'expense', 'compensation'}]
+            invoice_appointment_ids = {record.appointment_id for record in billed_invoices if record.appointment_id}
+            billed = sum((Decimal(str(record.data.get('billed_amount', 0))) for record in billed_invoices), Decimal('0'))
+            billed += sum((
+                job.amount for job in jobs
+                if job.amount is not None and job.pk not in invoice_appointment_ids
+            ), Decimal('0'))
+            admin_collected = sum((
+                Decimal(str(record.data.get('paid_amount', 0))) for record in paid_invoices
+                if record.data.get('payment_method') != 'mobile_money'
+            ), Decimal('0'))
+            mobile_payments = MobileMoneyPayment.objects.filter(status='paid', updated_at__date__range=(period_start, period_end))
+            collected = admin_collected + (mobile_payments.aggregate(total=Sum('amount'))['total'] or Decimal('0'))
+            expenses_total = sum((Decimal(str(record.data.get('amount', 0))) for record in expenses), Decimal('0'))
+            complaints = sum(record.record_type == 'complaint' for record in records)
+            counts['failed'] = AppointmentStatusHistory.objects.filter(status='failed', changed_at__date__range=(period_start, period_end)).values('appointment_id').distinct().count()
+            counts['cancelled'] = AppointmentStatusHistory.objects.filter(status='cancelled', changed_at__date__range=(period_start, period_end)).values('appointment_id').distinct().count()
+            total = len(jobs)
+            return {
+                'from': period_start,
+                'to': period_end,
+                'total': total,
+                'statuses': counts,
+                'on_time': punctual,
+                'late': late,
+                'punctuality_rate': round(punctual / len(classified) * 100, 1) if classified else None,
+                'punctuality_sample': len(classified),
+                'failure_rate': round(counts.get('failed', 0) / total * 100, 1) if total else 0,
+                'complaints': complaints,
+                'billed': billed,
+                'collected': collected,
+                'outstanding': max(Decimal('0'), billed - collected),
+                'expenses': expenses_total,
+                'estimated_result': billed - expenses_total,
+            }
+
+        duration = (end - start).days + 1
+        previous_end = start - timedelta(days=1)
+        previous_start = previous_end - timedelta(days=duration - 1)
         completed = Appointment.objects.filter(status='completed')
         return Response({
             'users': User.objects.values('role').annotate(count=Count('id')),
@@ -448,4 +682,6 @@ class AnalyticsView(APIView):
             'completed_jobs': completed.count(),
             'gross_booking_value': completed.aggregate(total=Sum('amount'))['total'] or 0,
             'active_services': Service.objects.filter(is_active=True).count(),
+            'current_period': summarize(start, end),
+            'previous_period': summarize(previous_start, previous_end),
         })

@@ -1,43 +1,86 @@
-import { CalendarDays, Search, XCircle } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRight, Bike, CalendarDays, CheckCircle2, MapPin, PackageCheck, Search, WalletCards, X, XCircle } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useApp } from '../lib/useApp';
-import { money, prettyDate } from '../lib/format';
 import StatusBadge from '../components/StatusBadge';
-import type { AppointmentStatus } from '../lib/types';
+import { formatAddress, money, packageTypeLabel, prettyDate, statusLabel } from '../lib/format';
+import { mobileMoneyStatusLabels } from '../lib/paymentOptions';
+import { useApp } from '../lib/useApp';
+import type { Appointment, AppointmentStatus } from '../lib/types';
+
+const tabs: Array<'all' | AppointmentStatus> = ['all', 'pending', 'confirmed', 'in_progress', 'completion_requested', 'completed', 'failed', 'cancelled'];
 
 export default function AppointmentsPage() {
-  const { appointments, updateAppointment, loading } = useApp();
-  const [tab, setTab] = useState('all');
+  const { appointments, payments, updateAppointment, loading } = useApp();
+  const [tab, setTab] = useState<'all' | AppointmentStatus>('all');
   const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<Appointment | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const relevant = appointments.filter((item) => (tab === 'all' || item.status === tab) && item.serviceTitle.toLowerCase().includes(query.toLowerCase()));
+  const relevant = useMemo(() => appointments.filter((item) => {
+    const matchesTab = tab === 'all' || item.status === tab;
+    const value = `${item.serviceTitle} ${item.provider} ${item.address} ${item.id}`.toLocaleLowerCase();
+    return matchesTab && value.includes(query.trim().toLocaleLowerCase());
+  }), [appointments, query, tab]);
+  const selectedPayment = selected ? payments.find((item) => item.appointmentId === selected.id) : undefined;
 
-  const cancel = async (id: string) => {
-    setUpdating(id);
+  const updateStatus = async (appointment: Appointment, status: AppointmentStatus) => {
+    setUpdating(appointment.id);
     setError('');
     try {
-      await updateAppointment(id, 'cancelled');
+      await updateAppointment(appointment.id, status);
+      setSelected((current) => current?.id === appointment.id ? { ...current, status } : current);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to cancel appointment.');
+      setError(reason instanceof Error ? reason.message : 'La mise à jour de la livraison a échoué.');
     } finally {
       setUpdating(null);
     }
   };
 
-  const complete = async (id: string) => {
-    setUpdating(id);
-    setError('');
-    try {
-      await updateAppointment(id, 'completed');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to confirm completion.');
-    } finally {
-      setUpdating(null);
-    }
-  };
-
-  const tabs: Array<'all' | AppointmentStatus> = ['all', 'pending', 'confirmed', 'in_progress', 'completion_requested', 'completed', 'cancelled'];
-  return <div className="dashboard-page"><div className="page-heading"><div><span className="eyebrow">Customer service records</span><h1>My appointments</h1><p>Cancel pending or confirmed bookings, and confirm completion only after the provider requests checkout.</p></div><Link className="button primary" to="/tarifs#tarifs">View delivery rates</Link></div>{error && <div className="auth-error">{error}</div>}<section className="panel"><div className="appointments-toolbar"><div className="tabs">{tabs.map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item.replaceAll('_',' ')}</button>)}</div><label className="table-search"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search appointments" /></label></div><div className="table-wrap"><table><thead><tr><th>Service</th><th>Provider</th><th>Schedule</th><th>Status</th><th>Total</th><th>Allowed action</th></tr></thead><tbody>{relevant.map((item) => <tr key={item.id}><td><strong>{item.serviceTitle}</strong><small>{item.id}</small></td><td>{item.provider}</td><td>{prettyDate(item.date)}<small>{item.time}</small></td><td><StatusBadge status={item.status} /></td><td>{money(item.amount)}</td><td>{['pending', 'confirmed'].includes(item.status) ? <button className="button danger small" disabled={updating === item.id} onClick={() => void cancel(item.id)}><XCircle size={15} /> {updating === item.id ? 'Cancelling…' : 'Cancel'}</button> : item.status === 'completion_requested' ? <button className="button primary small" disabled={updating === item.id} onClick={() => void complete(item.id)}>{updating === item.id ? 'Confirming…' : 'Confirm work completed'}</button> : <span className="muted-action">No customer status action</span>}</td></tr>)}</tbody></table>{!loading && relevant.length === 0 && <div className="empty-state table-empty"><CalendarDays size={34} /><h3>No appointments found</h3><p>Try another status or search term.</p></div>}</div></section></div>;
+  return <div className="dashboard-page customer-workspace-page">
+    <div className="page-heading"><div><span className="eyebrow">Espace client</span><h1>Mes livraisons</h1><p>Consultez les demandes, leur statut, leur adresse et le livreur assigné.</p></div><Link className="button primary" to="/app/customer/create">Créer une livraison <ArrowRight size={16} /></Link></div>
+    {error && <div className="auth-error" role="alert">{error}</div>}
+    <section className="panel customer-deliveries-panel">
+      <div className="customer-deliveries-toolbar"><div className="customer-delivery-tabs">{tabs.map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'all' ? 'Toutes' : statusLabel(item)}</button>)}</div><label className="table-search"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher une livraison…" /></label></div>
+      {relevant.length ? <div className="customer-delivery-list">{relevant.map((appointment) => {
+        const payment = payments.find((item) => item.appointmentId === appointment.id);
+        return <article className="panel customer-delivery-card" key={appointment.id}>
+          <div className="customer-delivery-card-heading"><div><span className="eyebrow">Livraison #{appointment.id.slice(0, 8)}</span><h2>{appointment.serviceTitle}</h2></div><StatusBadge status={appointment.status} customerView /></div>
+          <div className="customer-delivery-details">
+            <span><CalendarDays size={16} /><strong>{prettyDate(appointment.date)} · {appointment.time}</strong></span>
+            <span><MapPin size={16} /><strong>{appointment.pickupContactName ? `${formatAddress(appointment.pickupAddress, appointment.pickupDistrict, appointment.pickupCity)} → ${formatAddress(appointment.destinationAddress, appointment.destinationDistrict, appointment.destinationCity)}` : appointment.address}</strong></span>
+            <span><Bike size={16} /><strong>{appointment.provider}</strong></span>
+            <span><WalletCards size={16} /><strong>{money(appointment.amount)}</strong></span>
+          </div>
+          <div className="customer-delivery-card-footer">
+            <button className="button secondary small" onClick={() => setSelected(appointment)}>Voir le détail <ArrowRight size={15} /></button>
+            {['pending', 'confirmed'].includes(appointment.status) && <button className="button danger small" disabled={updating === appointment.id} onClick={() => void updateStatus(appointment, 'cancelled')}><XCircle size={15} /> Annuler</button>}
+            {appointment.status === 'completion_requested' && <button className="button primary small" disabled={updating === appointment.id} onClick={() => void updateStatus(appointment, 'completed')}><CheckCircle2 size={15} /> Confirmer la livraison</button>}
+            {payment && <span className={`customer-payment-status ${payment.status}`}>{mobileMoneyStatusLabels[payment.status]}</span>}
+          </div>
+        </article>;
+      })}</div> : !loading && <div className="customer-empty-panel"><PackageCheck size={34} /><h2>Aucune livraison trouvée</h2><p>{appointments.length ? 'Essayez un autre filtre ou une autre recherche.' : 'Vos demandes apparaîtront ici après leur création.'}</p>{!appointments.length && <Link className="button primary" to="/app/customer/create">Créer une livraison</Link>}</div>}
+    </section>
+    {selected && <div className="provider-logout-backdrop"><section className="provider-logout-dialog customer-delivery-dialog" role="dialog" aria-modal="true" aria-labelledby="customer-delivery-detail-title">
+      <button className="icon-button customer-detail-close" aria-label="Fermer le détail" onClick={() => setSelected(null)}><X size={18} /></button>
+      <span><PackageCheck size={34} /></span><h2 id="customer-delivery-detail-title">Détail de la livraison</h2>
+      <p>{selected.serviceTitle} · Référence #{selected.id.slice(0, 8)}</p>
+      <div className="customer-detail-content">
+        <div><small>Statut</small><StatusBadge status={selected.status} customerView /></div>
+        <div><small>Date et heure</small><strong>{prettyDate(selected.date)} · {selected.time}</strong></div>
+        {selected.pickupContactName ? <>
+          <div><small>Départ · Personne qui remet</small><strong>{selected.pickupContactName} · {selected.pickupContactPhone}</strong></div>
+          <div><small>Adresse de départ</small><strong>{formatAddress(selected.pickupAddress, selected.pickupDistrict, selected.pickupCity)}</strong></div>
+          <div><small>Arrivée · Personne qui reçoit</small><strong>{selected.recipientName} · {selected.recipientPhone}</strong></div>
+          <div><small>Adresse d’arrivée</small><strong>{formatAddress(selected.destinationAddress, selected.destinationDistrict, selected.destinationCity)}</strong></div>
+          <div><small>Type de colis</small><strong>{packageTypeLabel(selected.packageType)}</strong></div>
+        </> : <div><small>Adresse de livraison</small><strong>{selected.address}</strong></div>}
+        <div><small>Livreur assigné</small><strong>{selected.provider}</strong></div>
+        <div><small>Montant</small><strong>{money(selected.amount)}</strong></div>
+        {selected.notes && <div><small>Instructions</small><strong>{selected.notes}</strong></div>}
+        {selectedPayment && <div><small>Paiement</small><strong>{mobileMoneyStatusLabels[selectedPayment.status]}</strong></div>}
+      </div>
+      {selected.status === 'completion_requested' && <button className="button primary" disabled={updating === selected.id} onClick={() => void updateStatus(selected, 'completed')}><CheckCircle2 size={16} /> Confirmer la livraison</button>}
+      <button className="button secondary" onClick={() => setSelected(null)}>Fermer</button>
+    </section></div>}
+  </div>;
 }
