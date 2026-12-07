@@ -106,7 +106,13 @@ export default function DashboardLayout() {
               : <><div className="provider-user-chip"><span className="avatar small">{user.avatar}</span><span><strong>{user.name}</strong><small>{isEnterprise ? 'Entreprise' : user.role}</small></span></div><button className="provider-profile-menu" onClick={() => setLogoutConfirmOpen(true)} aria-label="Options du compte"><LogOut size={17} /></button></>}
           </div>
         </header>
-        <main className="dashboard-content"><Outlet /></main>
+        <main className="dashboard-content">
+          {user.email.endsWith('@demo.sylas.local') && <aside className="sylas-demo-banner" role="note">
+            <strong>Jeu de démonstration</strong>
+            <span>Les commandes, affectations et registres sont des exemples enregistrés et modifiables. Aucun paiement ni position GPS réelle n’est simulé.</span>
+          </aside>}
+          <Outlet />
+        </main>
       </div>
       {customerWorkspace && <MobileBottomNav />}
       {logoutConfirmOpen && <div className="provider-logout-backdrop"><section className="provider-logout-dialog" role="dialog" aria-modal="true" aria-labelledby="provider-logout-title"><span><LogOut size={36} /></span><h2 id="provider-logout-title">Se déconnecter ?</h2><p>Êtes-vous sûr de vouloir vous déconnecter de votre compte <BrandName /> ?</p><div><button className="button secondary" onClick={() => setLogoutConfirmOpen(false)}><X size={18} /> Annuler</button><button className="button primary" onClick={signOut}><LogOut size={18} /> Se déconnecter</button></div></section></div>}
