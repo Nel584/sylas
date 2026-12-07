@@ -21,6 +21,15 @@ router.get('/users', async (_req, res, next) => {
   }
 });
 
+router.get('/drivers', async (_req, res, next) => {
+  try {
+    const { data } = await dataService.get('/admin/drivers/');
+    return res.json(data);
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.patch('/users/:id/status', async (req, res, next) => {
   try {
     const id = z.string().uuid().parse(req.params.id);

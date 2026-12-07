@@ -4,7 +4,7 @@ import BrandName from '../components/BrandName';
 import ServiceCard from '../components/ServiceCard';
 import StatusBadge from '../components/StatusBadge';
 import { useApp } from '../lib/useApp';
-import { money, prettyDate } from '../lib/format';
+import { formatAddress, money, prettyDate } from '../lib/format';
 import type { Appointment } from '../lib/types';
 
 const activeStatuses = ['confirmed', 'in_progress'];
@@ -91,7 +91,7 @@ function EmptyState({ title, text }: { title: string; text: string }) {
 function AppointmentCard({ appointment }: { appointment: Appointment }) {
   return <article className="provider-job-card customer-appointment-card">
     <div className="provider-job-heading"><div><strong>{appointment.serviceTitle}</strong><small>Livraison #{appointment.id.slice(0, 8)}</small></div><StatusBadge status={appointment.status} customerView /></div>
-    <div className="provider-job-details"><span><CalendarDays size={15} />{prettyDate(appointment.date)} · {appointment.time}</span><span><MapPin size={15} />{appointment.address}</span><span><Bike size={15} />Livreur : {appointment.provider}</span></div>
+    <div className="provider-job-details"><span><CalendarDays size={15} />{prettyDate(appointment.date)} · {appointment.time}</span><span><MapPin size={15} />{appointment.pickupContactName ? `${formatAddress(appointment.pickupAddress, appointment.pickupDistrict, appointment.pickupCity)} → ${formatAddress(appointment.destinationAddress, appointment.destinationDistrict, appointment.destinationCity)}` : appointment.address}</span><span><Bike size={15} />Livreur : {appointment.provider}</span></div>
     <div className="provider-job-footer"><strong>{money(appointment.amount)}</strong><Link className="button secondary small" to="/app/customer/deliveries">Voir le détail <ArrowRight size={14} /></Link></div>
   </article>;
 }

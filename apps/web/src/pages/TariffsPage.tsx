@@ -1,22 +1,27 @@
-import { ArrowRight, Bike, MapPin, Route, Search, ShieldCheck, SlidersHorizontal, Star, X } from 'lucide-react';
+import {
+  ArrowRight, Building2, CalendarDays, MapPin, Route, Search, ShieldCheck,
+  SlidersHorizontal, Star, Truck, X, Zap,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import ServiceCard from '../components/ServiceCard';
+import { deliveryTariffOrigins, deliveryTariffsByCity } from '../lib/deliveryTariffs';
 import { useApp } from '../lib/useApp';
 
-const deliveryRates = [
-  { zone: 'Zone 1 — Proche', distance: '0 à 5 km', price: '1 000', icon: Bike },
-  { zone: 'Zone 2 — Intermédiaire', distance: '5 à 10 km', price: '1 500', icon: MapPin },
-  { zone: 'Zone 3 — Éloignée', distance: '10 à 20 km', price: '2 500', icon: Route },
-  { zone: 'Hors zone', distance: 'Plus de 20 km', price: 'À confirmer', icon: ShieldCheck },
-];
+const formatTariffPrice = (price: number | null) => price == null
+  ? 'Tarif à confirmer'
+  : `${price.toLocaleString('fr-FR')} FCFA`;
 
 export default function TariffsPage() {
-  const { categories, services, loading, refreshData } = useApp();
+  const { categories, services, loading, refreshData, user, showToast } = useApp();
+  const navigate = useNavigate();
   const [category, setCategory] = useState('all');
   const [city, setCity] = useState('all');
   const [sort, setSort] = useState('recommended');
   const [minimumRating, setMinimumRating] = useState(false);
+  const [departureCity, setDepartureCity] = useState<string>('Cotonou');
+  const [destinationId, setDestinationId] = useState('cadjehoun');
+
   const cities = useMemo(() => Array.from(new Set([
     'Cotonou', 'Porto-Novo', 'Abomey-Calavi', 'Parakou',
     ...services.map((service) => service.city).filter(Boolean),
@@ -33,35 +38,142 @@ export default function TariffsPage() {
     if (sort === 'price-high') result = [...result].sort((a, b) => b.price - a.price);
     return result;
   }, [category, city, minimumRating, services, sort]);
+
+  const cityTariffs = deliveryTariffsByCity[departureCity];
+  const destinations = [...cityTariffs.neighborhoods, ...cityTariffs.communes];
+  const selectedDestination = destinations.find((destination) => destination.id === destinationId);
   const reset = () => {
     setCategory('all');
     setCity('all');
     setSort('recommended');
     setMinimumRating(false);
   };
+  const changeDepartureCity = (nextCity: string) => {
+    const nextCityTariffs = deliveryTariffsByCity[nextCity];
+    setDepartureCity(nextCity);
+    setDestinationId(
+      nextCityTariffs?.neighborhoods.find((destination) => destination.id === 'cadjehoun')?.id
+      ?? nextCityTariffs?.neighborhoods[0]?.id
+      ?? nextCityTariffs?.communes[0]?.id
+      ?? '',
+    );
+  };
+  const createDelivery = () => {
+    if (!user) {
+      navigate(`/login?next=${encodeURIComponent('/app/customer/create')}`);
+      return;
+    }
+    if (user.role === 'provider') {
+      showToast('Seuls les particuliers et les entreprises peuvent créer une livraison.');
+      return;
+    }
+    if (user.role === 'enterprise') {
+      navigate('/app/enterprise/deliveries/new');
+      return;
+    }
+    if (user.role === 'admin') {
+      navigate('/app/admin/deliveries/new');
+      return;
+    }
+    navigate('/app/customer/create');
+  };
 
   return (
     <section className="sylas-tariffs section" id="tarifs">
       <div className="container">
-        <div className="sylas-tariffs-heading">
-          <span className="eyebrow">Tarifs de livraison</span>
-          <h1>Des prix clairs, selon votre distance.</h1>
-          <p>Choisissez votre zone : le prix de votre course est confirmé avant le départ.</p>
+        <div className="sylas-delivery-tariffs-hero">
+          <div className="sylas-delivery-tariffs-hero-copy">
+            <span className="sylas-delivery-tariffs-eyebrow"><MapPin size={14} /> Nos tarifs</span>
+            <h1>Tarifs de livraison</h1>
+            <p>Consultez nos tarifs selon votre ville de départ et votre destination</p>
+          </div>
+          <img src="/images/sylas-home-courier.png" alt="Livreur Sylas prêt à prendre en charge une livraison" />
         </div>
-        <div className="sylas-tariff-grid">
-          {deliveryRates.map(({ zone, distance, price, icon: Icon }) => (
-            <article className="sylas-tariff-card" key={zone}>
-              <span className="sylas-tariff-icon"><Icon size={25} /></span>
-              <h2>{zone}</h2>
-              <p className="sylas-tariff-distance">{distance}</p>
-              <p className={price === 'À confirmer' ? 'sylas-tariff-price quote' : 'sylas-tariff-price'}>
-                {price === 'À confirmer' ? price : <>{price} <small>FCFA</small></>}
-              </p>
-              <Link className="sylas-tariff-link" to="/contact">Commander <ArrowRight size={15} /></Link>
-            </article>
-          ))}
+
+        <div className="sylas-delivery-tariffs-layout">
+          <section className="sylas-tariff-selector panel">
+            <label className="sylas-tariff-field">
+              <span><MapPin size={17} /> Départ de</span>
+              <select value={departureCity} onChange={(event) => changeDepartureCity(event.target.value)}>
+                {deliveryTariffOrigins.map((origin) => <option key={origin} value={origin}>{origin}</option>)}
+              </select>
+            </label>
+
+            <div className="sylas-tariff-destinations">
+              <h2><Route size={17} /> Vers</h2>
+              {cityTariffs.neighborhoods.length
+                ? <div className="sylas-tariff-destination-buttons">
+                  {cityTariffs.neighborhoods.map((destination) => (
+                    <button
+                      type="button"
+                      key={destination.id}
+                      className={destinationId === destination.id ? 'active' : ''}
+                      aria-pressed={destinationId === destination.id}
+                      onClick={() => setDestinationId(destination.id)}
+                    >
+                      {destination.name}
+                    </button>
+                  ))}
+                </div>
+                : <p className="sylas-tariff-selector-empty">Aucun quartier n’est configuré pour cette ville.</p>}
+            </div>
+
+            <label className="sylas-tariff-field">
+              <span><Building2 size={17} /> Autres communes</span>
+              <select
+                value={cityTariffs.communes.some((destination) => destination.id === destinationId) ? destinationId : ''}
+                onChange={(event) => setDestinationId(event.target.value)}
+                disabled={!cityTariffs.communes.length}
+              >
+                <option value="">Sélectionner une commune</option>
+                {cityTariffs.communes.map((destination) => (
+                  <option key={destination.id} value={destination.id}>{destination.name}</option>
+                ))}
+              </select>
+            </label>
+          </section>
+
+          <section className="sylas-tariff-table-panel panel" aria-live="polite">
+            <div className="sylas-tariff-table-title">
+              <h2><Route size={18} /> Destinations depuis {departureCity}</h2>
+              {selectedDestination && <p>Destination choisie : <strong>{selectedDestination.name}</strong></p>}
+            </div>
+            {!selectedDestination && destinations.length > 0 && <p className="sylas-tariff-selection-empty">Sélectionnez un quartier ou une commune pour mettre en évidence sa ligne de tarif.</p>}
+            {destinations.length ? <div className="sylas-tariff-table-scroll">
+              <table className="sylas-tariff-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Destination</th>
+                    <th scope="col"><span><Truck size={16} /> Standard<small>(30 à 60 min)</small></span></th>
+                    <th scope="col"><span><Zap size={16} /> Express<small>(15 à 30 min)</small></span></th>
+                    <th scope="col"><span><CalendarDays size={16} /> Programmé</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {destinations.map((destination) => (
+                    <tr key={destination.id} className={destination.id === destinationId ? 'selected' : ''} aria-current={destination.id === destinationId ? 'true' : undefined}>
+                      <td data-label="Destination"><span className="sylas-tariff-destination-name"><MapPin size={15} /><span><strong>{destination.name}</strong><small>{destination.locality}</small></span></span></td>
+                      <td className={destination.prices.standard == null ? 'unconfirmed' : ''} data-label="Standard (30 à 60 min)">{formatTariffPrice(destination.prices.standard)}</td>
+                      <td className={destination.prices.express == null ? 'unconfirmed' : ''} data-label="Express (15 à 30 min)">{formatTariffPrice(destination.prices.express)}</td>
+                      <td className={destination.prices.scheduled == null ? 'unconfirmed' : ''} data-label="Programmé">{formatTariffPrice(destination.prices.scheduled)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div> : <div className="sylas-tariff-empty">
+              <MapPin size={25} />
+              <strong>Aucun tarif configuré pour {departureCity}</strong>
+              <p>Les tarifs de cette ville seront affichés dès qu’ils auront été définis.</p>
+            </div>}
+          </section>
         </div>
-        <p className="sylas-tariff-note"><ShieldCheck size={17} /> Tarifs indicatifs. Pour les courses hors zone, le prix est confirmé avec vous avant la livraison.</p>
+
+        <div className="sylas-tariffs-reference-note"><ShieldCheck size={17} /><span>Les montants affichés pour Cotonou proviennent de la maquette et restent à valider avant publication. Les destinations sans montant configuré sont indiquées « Tarif à confirmer ».</span></div>
+        <div className="sylas-tariffs-create-cta">
+          <div><strong>Prêt à envoyer un colis ?</strong><span>Créez une demande de livraison depuis votre espace Sylas.</span></div>
+          <button className="button primary" type="button" onClick={createDelivery}>Créer une livraison <ArrowRight size={17} /></button>
+        </div>
+
         <div className="marketplace-layout" id="tarifs-services">
           <aside className="filter-panel">
             <div className="filter-title">

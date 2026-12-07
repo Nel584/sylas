@@ -3,6 +3,7 @@ export type AppointmentStatus = 'pending' | 'confirmed' | 'in_progress' | 'compl
 export type WithdrawalStatus = 'pending' | 'paid' | 'rejected';
 export type MobileMoneyOperator = 'mtn' | 'moov' | 'celtiis';
 export type MobileMoneyPaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+export type PackageType = 'document' | 'small' | 'medium' | 'large';
 
 export interface User {
   id: string;
@@ -75,7 +76,18 @@ export interface Appointment {
   status: AppointmentStatus;
   address: string;
   notes: string;
-  amount: number;
+  pickupContactName: string;
+  pickupContactPhone: string;
+  pickupCity: string;
+  pickupDistrict: string;
+  pickupAddress: string;
+  recipientName: string;
+  recipientPhone: string;
+  destinationCity: string;
+  destinationDistrict: string;
+  destinationAddress: string;
+  packageType: PackageType | '';
+  amount: number | null;
 }
 
 export interface MobileMoneyPayment {
@@ -131,4 +143,25 @@ export interface AdminUser {
   city: string;
   isActive: boolean;
   createdAt: string;
+}
+
+export interface AdminAssignedDriver {
+  id: string;
+  name: string;
+  phone: string | null;
+  city: string;
+  deliveries: Appointment[];
+}
+
+export interface AdminServiceOnlyDriver {
+  id: string;
+  name: string;
+  phone: string | null;
+  city: string;
+  serviceCount: number;
+}
+
+export interface AdminDriverAssignments {
+  assignedDrivers: AdminAssignedDriver[];
+  serviceOnlyDrivers: AdminServiceOnlyDriver[];
 }

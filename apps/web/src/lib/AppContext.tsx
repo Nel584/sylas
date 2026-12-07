@@ -10,10 +10,18 @@ interface BookingInput {
   service: Service;
   date: string;
   time: string;
-  address: string;
+  pickupContactName: string;
+  pickupContactPhone: string;
+  pickupCity: string;
+  pickupDistrict: string;
+  pickupAddress: string;
+  recipientName: string;
+  recipientPhone: string;
+  destinationCity: string;
+  destinationDistrict: string;
+  destinationAddress: string;
+  packageType: 'document' | 'small' | 'medium' | 'large';
   notes?: string;
-  paymentOperator: MobileMoneyPayment['operator'];
-  paymentPhone: string;
 }
 
 interface ServiceInput {
@@ -187,17 +195,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
     showToast('Vous êtes déconnecté.');
   };
 
-  const bookService = async ({ service, date, time, address, notes = '', paymentOperator, paymentPhone }: BookingInput) => {
+  const bookService = async ({
+    service,
+    date,
+    time,
+    pickupContactName,
+    pickupContactPhone,
+    pickupCity,
+    pickupDistrict,
+    pickupAddress,
+    recipientName,
+    recipientPhone,
+    destinationCity,
+    destinationDistrict,
+    destinationAddress,
+    packageType,
+    notes = '',
+  }: BookingInput) => {
     const raw = await apiRequest<Record<string, unknown>>('/appointments', {
       method: 'POST',
       body: JSON.stringify({
         service_id: service.id,
         date,
         time,
-        address,
+        pickup_contact_name: pickupContactName,
+        pickup_contact_phone: pickupContactPhone,
+        pickup_city: pickupCity,
+        pickup_district: pickupDistrict,
+        pickup_address: pickupAddress,
+        recipient_name: recipientName,
+        recipient_phone: recipientPhone,
+        destination_city: destinationCity,
+        destination_district: destinationDistrict,
+        destination_address: destinationAddress,
+        package_type: packageType,
         notes,
-        payment_operator: paymentOperator,
-        payment_phone: paymentPhone,
       }),
     });
     const appointment = mapAppointment(raw);
@@ -206,8 +238,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const payment = mapMobileMoneyPayment(raw.payment as Record<string, unknown>);
       setPayments((current) => [payment, ...current.filter((item) => item.id !== payment.id)]);
     }
-    setSelectedService(null);
-    showToast('Votre demande a été envoyée au livreur.');
+    showToast('Votre demande de livraison a été enregistrée.');
     return appointment;
   };
 

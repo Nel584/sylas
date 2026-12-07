@@ -2,7 +2,7 @@ import hmac
 from datetime import timedelta
 from decimal import Decimal
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Prefetch, Q, Sum
 from django.db.models.functions import Lower
 from django.http import Http404, JsonResponse
 from rest_framework import filters, serializers, status, viewsets
@@ -163,6 +163,50 @@ class AdminUserListView(APIView):
     def get(self, request):
         users = User.objects.exclude(role='admin').order_by('-created_at')
         return Response(UserSerializer(users, many=True).data)
+
+class AdminDriverAssignmentsView(APIView):
+    def get(self, request):
+        appointment_queryset = Appointment.objects.select_related(
+            'service', 'customer', 'provider', 'provider__provider_profile', 'payment',
+        ).order_by('-date', '-time', '-created_at')
+        assigned_providers = User.objects.filter(
+            role='provider',
+            provider_appointments__isnull=False,
+        ).select_related('provider_profile').prefetch_related(
+            Prefetch('provider_appointments', queryset=appointment_queryset, to_attr='assigned_appointments'),
+        ).distinct().order_by('name')
+        assigned_provider_ids = [provider.pk for provider in assigned_providers]
+
+        assigned_drivers = [{
+            'id': str(provider.pk),
+            'name': provider.name,
+            'phone': provider.phone,
+            'city': provider.city,
+            'deliveries': AppointmentSerializer(provider.assigned_appointments, many=True).data,
+        } for provider in assigned_providers]
+
+        service_only_providers = User.objects.filter(
+            role='provider',
+            is_active=True,
+            services__is_active=True,
+        ).exclude(
+            pk__in=assigned_provider_ids,
+        ).annotate(
+            active_service_count=Count('services', filter=Q(services__is_active=True), distinct=True),
+        ).select_related('provider_profile').distinct().order_by('name')
+
+        service_only_drivers = [{
+            'id': str(provider.pk),
+            'name': provider.name,
+            'phone': provider.phone,
+            'city': provider.city,
+            'service_count': provider.active_service_count,
+        } for provider in service_only_providers]
+
+        return Response({
+            'assigned_drivers': assigned_drivers,
+            'service_only_drivers': service_only_drivers,
+        })
 
 
 def _delete_admin_managed_users(users):

@@ -31,6 +31,6 @@ export default function CustomerPaymentsPage() {
           ? <a href={payment.receiptUrl} target="_blank" rel="noreferrer">Télécharger le reçu <ExternalLink size={14} /></a>
           : <span><CreditCard size={14} /> Reçu indisponible pendant l’attente de confirmation</span>}
       </div>
-    </article>)}</div> : <section className="panel customer-empty-panel"><CreditCard size={34} /><h2>Aucun paiement enregistré</h2><p>Une transaction en attente apparaîtra ici après la création d’une livraison.</p><Link className="button primary" to="/app/customer/create">Créer une livraison</Link></section>}
+    </article>)}</div> : <section className="panel customer-empty-panel"><CreditCard size={34} /><h2>Aucun paiement enregistré</h2><p>Aucune transaction Mobile Money n’est actuellement enregistrée pour vos demandes. Le tarif d’une livraison sera confirmé avant sa prise en charge.</p><Link className="button primary" to="/app/customer/create">Créer une livraison</Link></section>}
   </div>;
 }

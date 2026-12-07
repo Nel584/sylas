@@ -15,7 +15,12 @@ let statusUpdates = 0;
 let userDeletions = 0;
 let allUserDeletions = 0;
 let withdrawalReviews = 0;
+let driverListRequests = 0;
 const withdrawalScopes = [];
+const driverAssignments = {
+  assigned_drivers: [{ id: providerId, name: 'Provider', phone: null, city: 'Cotonou', deliveries: [] }],
+  service_only_drivers: [],
+};
 
 process.env.DATA_SERVICE_URL = 'http://127.0.0.1:0';
 process.env.INTERNAL_SERVICE_KEY = 'route-test-internal-key';
@@ -26,6 +31,10 @@ const dataApp = express();
 dataApp.use(express.json());
 dataApp.get('/internal/users/:id/', (req, res) => res.json(accounts[req.params.id] ?? {}));
 dataApp.get('/internal/admin/users/', (_req, res) => res.json([]));
+dataApp.get('/internal/admin/drivers/', (_req, res) => {
+  driverListRequests += 1;
+  return res.json(driverAssignments);
+});
 dataApp.patch('/internal/admin/users/:id/status/', (req, res) => {
   statusUpdates += 1;
   return res.json({ ...accounts[req.params.id], is_active: req.body.is_active });
@@ -108,6 +117,17 @@ test('only admins can change account status or process provider withdrawals', as
   });
   assert.equal(adminReview.status, 200);
   assert.equal(withdrawalReviews, 1);
+});
+
+test('only admins can retrieve driver assignments', async () => {
+  const providerResponse = await request('/api/admin/drivers', providerId);
+  assert.equal(providerResponse.status, 403);
+  assert.equal(driverListRequests, 0);
+
+  const adminResponse = await request('/api/admin/drivers', adminId);
+  assert.equal(adminResponse.status, 200);
+  assert.deepEqual(await adminResponse.json(), driverAssignments);
+  assert.equal(driverListRequests, 1);
 });
 
 test('only admins can permanently delete user accounts', async () => {

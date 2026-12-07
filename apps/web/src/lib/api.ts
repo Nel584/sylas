@@ -1,4 +1,4 @@
-import type { AdminUser, Analytics, Appointment, Category, EnterpriseProfile, MobileMoneyPayment, Service, User, WithdrawalRequest } from './types';
+import type { AdminDriverAssignments, AdminUser, Analytics, Appointment, Category, EnterpriseProfile, MobileMoneyPayment, Service, User, WithdrawalRequest } from './types';
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api';
 const fallbackImage = 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=1200&q=80';
@@ -137,6 +137,50 @@ export function mapAdminUser(raw: Record<string, unknown>): AdminUser {
   };
 }
 
+export function mapAdminDriverAssignments(raw: Record<string, unknown>): AdminDriverAssignments {
+  if (!Array.isArray(raw.assigned_drivers) || !Array.isArray(raw.service_only_drivers)) {
+    throw new Error('Les données des livreurs reçues sont incomplètes.');
+  }
+
+  const assignedDrivers = raw.assigned_drivers.map((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Une affectation de livreur reçue est invalide.');
+    }
+    const driver = value as Record<string, unknown>;
+    if (!Array.isArray(driver.deliveries)) {
+      throw new Error('La liste des livraisons affectées est invalide.');
+    }
+    return {
+      id: String(driver.id),
+      name: String(driver.name),
+      phone: driver.phone ? String(driver.phone) : null,
+      city: String(driver.city ?? ''),
+      deliveries: driver.deliveries.map((delivery) => {
+        if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
+          throw new Error('Une livraison affectée reçue est invalide.');
+        }
+        return mapAppointment(delivery as Record<string, unknown>);
+      }),
+    };
+  });
+
+  const serviceOnlyDrivers = raw.service_only_drivers.map((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Un profil de livreur reçu est invalide.');
+    }
+    const driver = value as Record<string, unknown>;
+    return {
+      id: String(driver.id),
+      name: String(driver.name),
+      phone: driver.phone ? String(driver.phone) : null,
+      city: String(driver.city ?? ''),
+      serviceCount: Number(driver.service_count),
+    };
+  });
+
+  return { assignedDrivers, serviceOnlyDrivers };
+}
+
 export function mapAppointment(raw: Record<string, unknown>): Appointment {
   return {
     id: String(raw.id),
@@ -153,7 +197,18 @@ export function mapAppointment(raw: Record<string, unknown>): Appointment {
     status: raw.status as Appointment['status'],
     address: String(raw.address),
     notes: String(raw.notes ?? ''),
-    amount: Number(raw.amount),
+    pickupContactName: String(raw.pickup_contact_name ?? ''),
+    pickupContactPhone: String(raw.pickup_contact_phone ?? ''),
+    pickupCity: String(raw.pickup_city ?? ''),
+    pickupDistrict: String(raw.pickup_district ?? ''),
+    pickupAddress: String(raw.pickup_address ?? ''),
+    recipientName: String(raw.recipient_name ?? ''),
+    recipientPhone: String(raw.recipient_phone ?? ''),
+    destinationCity: String(raw.destination_city ?? ''),
+    destinationDistrict: String(raw.destination_district ?? ''),
+    destinationAddress: String(raw.destination_address ?? ''),
+    packageType: (raw.package_type ?? '') as Appointment['packageType'],
+    amount: raw.amount == null ? null : Number(raw.amount),
   };
 }
 

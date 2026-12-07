@@ -51,16 +51,26 @@ Supported query parameters are passed to the data service, including `search`, `
 ```json
 {
   "service_id": "uuid",
-  "date": "2026-08-02",
+  "date": "2027-01-15",
   "time": "10:30",
-  "address": "Clifton Block 5, Karachi",
-  "notes": "Please call before arrival.",
-  "payment_operator": "mtn",
-  "payment_phone": "+2290123456789"
+  "pickup_contact_name": "Awa",
+  "pickup_contact_phone": "+2290102030405",
+  "pickup_city": "Cotonou",
+  "pickup_district": "Cadjehoun",
+  "pickup_address": "Rue 123, près du marché",
+  "recipient_name": "Moussa",
+  "recipient_phone": "+2290506070809",
+  "destination_city": "Cotonou",
+  "destination_district": "Zogbo",
+  "destination_address": "Rue des Palmiers",
+  "package_type": "small",
+  "notes": "Appeler à l’arrivée."
 }
 ```
 
-The accepted operators are `mtn`, `moov`, and `celtiis`. The phone must use international format. Never submit a Mobile Money PIN or secret code. Until a payment provider is integrated, booking creates a pending transaction only; it is not considered paid.
+`package_type` accepts `document`, `small`, `medium` or `large`. The pickup and destination contact details, city, district and address are validated separately; the two addresses must differ. The authenticated customer or enterprise identity and service provider are derived by the gateway, not accepted from the request body. Customers and enterprises can only read or update the status of their own appointments; providers see appointments assigned to them, and administrators can manage platform appointments.
+
+The created appointment starts with status `pending`; its UUID `id` is the request reference. Since the current service tariffs do not calculate a reliable route-based price, its `amount` is `null` until confirmed and the provider must confirm the price before pickup. This request does not create a payment or claim that money was collected. The provider receives the delivery contact and route details needed to execute it.
 
 Allowed transitions:
 
@@ -85,6 +95,7 @@ Transactions remain `pending` until a payment provider securely confirms them. N
 
 - `GET /admin/analytics` — admin-only marketplace aggregates.
 - `GET /admin/users` — admin-only list of customer, provider and enterprise accounts (admin accounts are excluded).
+- `GET /admin/drivers` — admin-only list of providers grouped into those with persisted appointment assignments and those with active services but no assigned appointment. Assigned appointments include their reference, schedule, destination and status; phone and city come from the provider account profile.
 - `PATCH /admin/users/:id/status` — admin-only reversible account activation toggle.
 - `DELETE /admin/users/:id` — admin-only permanent deletion of a customer, provider or enterprise account and its linked appointments, services and withdrawal requests. Administrator accounts cannot be deleted.
 - `DELETE /admin/users/delete-all` — admin-only permanent deletion of all customer, provider and enterprise accounts and their linked data. Administrator accounts are retained; the response includes `deleted_count`.

@@ -1,14 +1,22 @@
 import { createContext } from 'react';
-import type { Analytics, Appointment, AppointmentStatus, Category, MobileMoneyOperator, MobileMoneyPayment, Notification, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, MobileMoneyPayment, Notification, PackageType, Service, User } from './types';
 
 interface BookingInput {
   service: Service;
   date: string;
   time: string;
-  address: string;
+  pickupContactName: string;
+  pickupContactPhone: string;
+  pickupCity: string;
+  pickupDistrict: string;
+  pickupAddress: string;
+  recipientName: string;
+  recipientPhone: string;
+  destinationCity: string;
+  destinationDistrict: string;
+  destinationAddress: string;
+  packageType: PackageType;
   notes?: string;
-  paymentOperator: MobileMoneyOperator;
-  paymentPhone: string;
 }
 
 export type RegistrationInput = {
