@@ -2,14 +2,15 @@ import hmac
 from datetime import timedelta
 from decimal import Decimal
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
+from django.db.models.functions import Lower
 from django.http import Http404, JsonResponse
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
-from .models import Appointment, AuthOtpChallenge, Category, EnterpriseProfile, Notification, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
-from .serializers import AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, NotificationSerializer, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
+from .models import Appointment, AuthOtpChallenge, Category, EnterpriseProfile, MobileMoneyPayment, Notification, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
+from .serializers import AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, MobileMoneyPaymentSerializer, NotificationSerializer, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
 
 def health_view(_request):
     # Keep container health independent from DRF authentication, renderers,
@@ -164,6 +165,26 @@ class AdminUserListView(APIView):
         return Response(UserSerializer(users, many=True).data)
 
 
+def _delete_admin_managed_users(users):
+    users = list(users)
+    if not users:
+        return 0
+
+    user_ids = [user.pk for user in users]
+    normalized_emails = [user.email.lower() for user in users]
+    Appointment.objects.filter(
+        Q(customer_id__in=user_ids)
+        | Q(provider_id__in=user_ids)
+        | Q(service__provider_id__in=user_ids),
+    ).delete()
+    WithdrawalRequest.objects.filter(provider_id__in=user_ids).delete()
+    AuthOtpChallenge.objects.annotate(normalized_email=Lower('email')).filter(
+        normalized_email__in=normalized_emails,
+    ).delete()
+    User.objects.filter(pk__in=user_ids).delete()
+    return len(user_ids)
+
+
 class AdminUserStatusView(APIView):
     def patch(self, request, user_id):
         body = AdminUserStatusInput(data=request.data)
@@ -182,6 +203,30 @@ class AdminUserStatusView(APIView):
                     user.token_version += 1
                 user.save(update_fields=['is_active', 'token_version', 'updated_at'])
         return Response(UserSerializer(user).data)
+
+
+class AdminUserDeleteView(APIView):
+    def delete(self, _request, user_id):
+        with transaction.atomic():
+            try:
+                user = User.objects.select_for_update().get(pk=user_id)
+            except User.DoesNotExist as exc:
+                raise Http404 from exc
+            if user.role not in ['provider', 'customer', 'enterprise']:
+                return Response({'message': 'Ce type de compte ne peut pas être supprimé ici.'}, status=status.HTTP_403_FORBIDDEN)
+
+            _delete_admin_managed_users([user])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AdminUserDeleteAllView(APIView):
+    def delete(self, _request):
+        with transaction.atomic():
+            users = User.objects.select_for_update().filter(
+                role__in=['provider', 'customer', 'enterprise'],
+            )
+            deleted_count = _delete_admin_managed_users(users)
+        return Response({'deleted_count': deleted_count})
 
 
 class WithdrawalRequestListCreateView(APIView):
@@ -430,9 +475,17 @@ class ServiceViewSet(viewsets.ModelViewSet):
         return queryset
 
 class AppointmentViewSet(viewsets.ModelViewSet):
-    queryset = Appointment.objects.select_related('service', 'customer', 'provider', 'provider__provider_profile')
+    queryset = Appointment.objects.select_related('service', 'customer', 'provider', 'provider__provider_profile', 'payment')
     serializer_class = AppointmentSerializer
     filterset_fields = ['customer', 'provider', 'status', 'date']
+
+class CustomerPaymentListView(APIView):
+    def get(self, request):
+        customer_id = serializers.UUIDField().run_validation(request.query_params.get('customer_id'))
+        payments = MobileMoneyPayment.objects.select_related('appointment', 'appointment__service').filter(
+            appointment__customer_id=customer_id,
+        )
+        return Response(MobileMoneyPaymentSerializer(payments, many=True).data)
 
 class NotificationViewSet(viewsets.ModelViewSet):
     queryset = Notification.objects.select_related('user')

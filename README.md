@@ -9,7 +9,7 @@ HomeServe is a production-style full-stack booking system for customers, service
 - Customer appointment history, server-backed booking, eligible cancellation and recommendations.
 - Provider-owned request queue, enforced status transitions and service publishing.
 - Admin-only marketplace analytics, operational cancellation and CSV export.
-- Email-and-password sign-in, with SMS-confirmed role-specific registration.
+- Email-and-password sign-in and immediate role-specific registration.
 - Express API gateway with JWT, bcrypt, role authorization, rate limits and Socket.IO.
 - Django REST Framework data service with Django ORM and PostgreSQL.
 - Collision-safe provider slots, immutable booking ownership and role-specific transition policies.
@@ -68,7 +68,7 @@ docker compose ps
 | Provider | `provider@homeserve.local` |
 | Customer | `customer@homeserve.local` |
 
-Demo accounts use `Password123!`. New accounts must set their password during registration and confirm their phone by SMS. Existing users created before passwords were added must use password recovery once to set a password; ensure SMTP is configured for that flow.
+Demo accounts use `Password123!`. New accounts provide an email and password; enterprise accounts also provide a company name. Customer and provider display names are derived from their email, and a phone number is not required. Successful signup opens the role-specific space immediately. Existing users created before passwords were added must use password recovery once to set a password; ensure SMTP is configured for that flow.
 
 
 ## Authorization model
@@ -76,7 +76,7 @@ Demo accounts use `Password123!`. New accounts must set their password during re
 - **Customer:** browse services, create bookings for their own account, view only their appointments, cancel only `pending` or `confirmed` visits, and confirm completion only after the provider requests checkout.
 - **Enterprise:** access a company-specific workspace and saved business profile, create delivery requests, view delivery status and review completed-delivery amounts and activity statistics.
 - **Provider:** view only appointments assigned to their provider ID, publish services owned by that ID, progress jobs through `pending → confirmed → in_progress → completion_requested`, and request withdrawals against completed-service amounts; the customer then confirms `completed`.
-- **Admin:** view platform-wide appointments and analytics, export reports, cancel eligible visits, deactivate or reactivate customer/provider/enterprise accounts, and review provider withdrawal requests. Admins cannot mark technician work complete.
+- **Admin:** view platform-wide appointments and analytics, export reports, confirm pending visits, cancel eligible visits, validate provider completion requests, deactivate/reactivate or permanently delete customer/provider/enterprise accounts individually or in bulk, and review provider withdrawal requests. Deletion also removes linked appointments, services and withdrawal requests. Admin accounts are excluded from bulk deletion. Admins cannot start technician work.
 - Status changes are emitted to both customer and provider Socket.IO rooms so each dashboard stays synchronized.
 
 Provider withdrawals are requests for manual Mobile Money processing, not automatic transfers. A request is limited to completed-service amounts not already reserved by pending or paid requests. Administrators should mark a request as paid only after completing the transfer; rejected requests release the reserved amount. Account deactivation is reversible and preserves the account history.
@@ -85,9 +85,9 @@ The React application hides unauthorized routes, but the Express gateway is the 
 
 ## Sign-in and signup
 
-All roles sign in with their email and password; login does not send an SMS. During signup, customers provide email, phone and password; providers provide email, full name, phone and password; enterprises provide email, company name, phone and password. A one-time SMS code confirms the phone before the account is created. Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` in the gateway environment for signup verification. Codes expire after five minutes, allow five attempts, and can only be used once. Existing accounts created before password signup should use password recovery once to set a password.
+All roles sign in with their email and password. Signup asks for an email and password; enterprise accounts also provide a company name. Customer and provider display names are derived from the email address, and phone numbers are optional. Successful registration creates a session and opens the account's workspace immediately. Additional service, business and legal details can be added from the relevant workspace. Existing accounts created before password signup should use password recovery once to set a password.
 
-The contact form sends messages through SMTP to `CONTACT_EMAIL` (default: `Sylas08@outlook.fr`) and uses the sender's address as `Reply-To`. Configure `SMTP_URL` and `EMAIL_FROM` for contact messages. The form confirms success only when the SMTP server accepts the message.
+The contact form opens a WhatsApp conversation with `+229 01 45 01 70 53` and pre-fills the message with the sender's contact details. The sender must confirm the message in WhatsApp. The email link remains available as an alternative contact method. SMTP is still used for account password recovery.
 
 ## Local development
 

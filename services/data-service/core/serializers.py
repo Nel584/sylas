@@ -1,9 +1,9 @@
 from datetime import date
 from decimal import Decimal
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 import re
-from .models import Appointment, Category, EnterpriseProfile, Notification, ProviderProfile, Service, User, WithdrawalRequest
+from .models import Appointment, Category, EnterpriseProfile, MobileMoneyPayment, Notification, ProviderProfile, Service, User, WithdrawalRequest
 
 
 class ProviderProfileSerializer(serializers.ModelSerializer):
@@ -52,7 +52,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'name', 'email', 'phone', 'password_hash', 'role', 'city', 'is_active', 'created_at', 'provider_profile']
+        fields = ['id', 'name', 'email', 'phone', 'password_hash', 'role', 'city', 'is_active', 'token_version', 'created_at', 'provider_profile']
         extra_kwargs = {'password_hash': {'write_only': True}}
         read_only_fields = ['created_at', 'token_version']
 
@@ -151,8 +151,22 @@ class ServiceSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Services must belong to an active provider account.')
         return provider
 
+class MobileMoneyPaymentSerializer(serializers.ModelSerializer):
+    appointment_id = serializers.UUIDField(source='appointment.id', read_only=True)
+    delivery_title = serializers.CharField(source='appointment.service.title', read_only=True)
+    appointment_date = serializers.DateField(source='appointment.date', read_only=True)
+    appointment_status = serializers.CharField(source='appointment.status', read_only=True)
+
+    class Meta:
+        model = MobileMoneyPayment
+        fields = [
+            'id', 'reference', 'appointment_id', 'delivery_title', 'appointment_date',
+            'appointment_status', 'amount', 'operator', 'phone_masked', 'status',
+            'receipt_url', 'created_at',
+        ]
 
 class AppointmentSerializer(serializers.ModelSerializer):
+    payment = serializers.SerializerMethodField()
     service_title = serializers.CharField(source='service.title', read_only=True)
     customer_name = serializers.CharField(source='customer.name', read_only=True)
     customer_email = serializers.EmailField(source='customer.email', read_only=True)
@@ -161,15 +175,23 @@ class AppointmentSerializer(serializers.ModelSerializer):
     service_id = serializers.PrimaryKeyRelatedField(source='service', queryset=Service.objects.filter(is_active=True))
     customer_id = serializers.PrimaryKeyRelatedField(source='customer', queryset=User.objects.filter(role__in=['customer', 'enterprise'], is_active=True))
     provider_id = serializers.PrimaryKeyRelatedField(source='provider', queryset=User.objects.filter(role='provider', is_active=True))
+    payment_operator = serializers.ChoiceField(choices=MobileMoneyPayment.OPERATOR_CHOICES, write_only=True, required=False)
+    payment_phone = serializers.RegexField(r'^\+[1-9]\d{7,14}$', write_only=True, required=False)
 
     class Meta:
         model = Appointment
         fields = [
             'id', 'service_id', 'service_title', 'customer_id', 'customer_name', 'customer_email',
             'provider_id', 'provider_name', 'provider_email', 'date', 'time', 'address', 'notes',
-            'status', 'amount', 'created_at', 'updated_at',
+            'status', 'amount', 'payment_operator', 'payment_phone', 'payment', 'created_at', 'updated_at',
         ]
         read_only_fields = ['amount', 'created_at', 'updated_at']
+
+    def get_payment(self, obj):
+        try:
+            return MobileMoneyPaymentSerializer(obj.payment).data
+        except MobileMoneyPayment.DoesNotExist:
+            return None
 
     def get_provider_name(self, obj):
         try:
@@ -178,6 +200,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
             return obj.provider.name
 
     def validate(self, attrs):
+        if bool(attrs.get('payment_operator')) != bool(attrs.get('payment_phone')):
+            raise serializers.ValidationError('Le moyen de paiement et son numéro doivent être fournis ensemble.')
         instance = self.instance
         service = attrs.get('service') or (instance.service if instance else None)
         customer = attrs.get('customer') or (instance.customer if instance else None)
@@ -200,17 +224,28 @@ class AppointmentSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         validated_data['amount'] = validated_data['service'].price
+        payment_operator = validated_data.pop('payment_operator', None)
+        payment_phone = validated_data.pop('payment_phone', None)
         try:
-            return super().create(validated_data)
+            with transaction.atomic():
+                appointment = super().create(validated_data)
+                if payment_operator and payment_phone:
+                    phone_masked = f"{payment_phone[:4]}{'*' * max(0, len(payment_phone) - 6)}{payment_phone[-2:]}"
+                    MobileMoneyPayment.objects.create(
+                        appointment=appointment,
+                        amount=appointment.amount,
+                        operator=payment_operator,
+                        phone_masked=phone_masked,
+                    )
+                return appointment
         except IntegrityError as exc:
-            raise serializers.ValidationError('That provider time slot is no longer available.') from exc
+            raise serializers.ValidationError('That provider time slot is no longer available or the pending payment could not be recorded.') from exc
 
     def update(self, instance, validated_data):
         # Appointment ownership and service identity are immutable after booking.
-        for field in ('service', 'customer', 'provider', 'date', 'time', 'address', 'notes', 'amount'):
+        for field in ('service', 'customer', 'provider', 'date', 'time', 'address', 'notes', 'amount', 'payment_operator', 'payment_phone'):
             validated_data.pop(field, None)
         return super().update(instance, validated_data)
-
 
 class NotificationSerializer(serializers.ModelSerializer):
     class Meta:

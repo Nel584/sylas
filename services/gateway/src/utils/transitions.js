@@ -25,10 +25,10 @@ const roleTransitions = {
     cancelled: [],
   },
   admin: {
-    pending: ['cancelled'],
+    pending: ['confirmed', 'cancelled'],
     confirmed: ['cancelled'],
     in_progress: [],
-    completion_requested: [],
+    completion_requested: ['completed'],
     completed: [],
     cancelled: [],
   },

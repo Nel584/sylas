@@ -144,6 +144,33 @@ class Appointment(TimeStampedModel):
             models.UniqueConstraint(fields=['provider', 'date', 'time'], condition=~Q(status='cancelled'), name='unique_active_provider_slot')
         ]
 
+def generate_mobile_money_reference():
+    return f'SYL-{uuid.uuid4().hex[:12].upper()}'
+
+class MobileMoneyPayment(TimeStampedModel):
+    OPERATOR_CHOICES = [
+        ('mtn', 'MTN Mobile Money'),
+        ('moov', 'Moov Money'),
+        ('celtiis', 'Celtiis'),
+    ]
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('paid', 'Paid'),
+        ('failed', 'Failed'),
+        ('refunded', 'Refunded'),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    appointment = models.OneToOneField(Appointment, on_delete=models.CASCADE, related_name='payment')
+    reference = models.CharField(max_length=16, unique=True, default=generate_mobile_money_reference)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    operator = models.CharField(max_length=12, choices=OPERATOR_CHOICES)
+    phone_masked = models.CharField(max_length=20)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='pending')
+    receipt_url = models.URLField(blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
 class Notification(TimeStampedModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')

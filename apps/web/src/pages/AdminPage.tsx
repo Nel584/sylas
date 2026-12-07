@@ -1,7 +1,7 @@
 import {
   Activity, ArrowRight, BarChart3, Building2, CalendarDays, Check, CircleDollarSign,
   Clock3, Download, FilePlus2, FileText, MapPin, PackageCheck, Plus, RefreshCw,
-  Search, ShieldCheck, Truck, UsersRound, WalletCards, XCircle, Ban, CheckCircle2,
+  Search, ShieldCheck, Truck, UsersRound, WalletCards, XCircle, Ban, CheckCircle2, Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -73,6 +73,9 @@ export default function AdminPage() {
   const [usersReloadKey, setUsersReloadKey] = useState(0);
   const [updatingUser, setUpdatingUser] = useState<string | null>(null);
   const [userToToggle, setUserToToggle] = useState<AdminUser | null>(null);
+  const [userToDelete, setUserToDelete] = useState<AdminUser | null>(null);
+  const [confirmDeleteAllUsers, setConfirmDeleteAllUsers] = useState(false);
+  const [usersNotice, setUsersNotice] = useState('');
   const [withdrawalRows, setWithdrawalRows] = useState<WithdrawalRequest[]>([]);
   const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
   const [updatingWithdrawal, setUpdatingWithdrawal] = useState<string | null>(null);
@@ -216,13 +219,13 @@ export default function AdminPage() {
 
   if (!user) return null;
 
-  const cancel = async (id: string) => {
+  const changeDeliveryStatus = async (id: string, status: AppointmentStatus) => {
     setUpdating(id);
     setError('');
     try {
-      await updateAppointment(id, 'cancelled');
+      await updateAppointment(id, status);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'La livraison n’a pas pu être annulée.');
+      setError(reason instanceof Error ? reason.message : 'Le statut de la livraison n’a pas pu être modifié.');
     } finally {
       setUpdating(null);
     }
@@ -266,6 +269,43 @@ export default function AdminPage() {
       setUserToToggle(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'La modification du compte a échoué.');
+    } finally {
+      setUpdatingUser(null);
+    }
+  };
+
+  const deleteUser = async () => {
+    if (!userToDelete) return;
+    const selectedUser = userToDelete;
+    setUpdatingUser(selectedUser.id);
+    setError('');
+    setUsersNotice('');
+    try {
+      await apiRequest<void>(`/admin/users/${selectedUser.id}`, { method: 'DELETE' });
+      setAdminUsers((current) => current.filter((item) => item.id !== selectedUser.id));
+      setUserToDelete(null);
+      setUsersReloadKey((key) => key + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'La suppression définitive du compte a échoué.');
+    } finally {
+      setUpdatingUser(null);
+    }
+  };
+
+  const deleteAllUsers = async () => {
+    setUpdatingUser('all');
+    setError('');
+    setUsersNotice('');
+    try {
+      const { deleted_count: deletedCount } = await apiRequest<{ deleted_count: number }>('/admin/users/delete-all', { method: 'DELETE' });
+      setAdminUsers([]);
+      setConfirmDeleteAllUsers(false);
+      setUsersNotice(deletedCount
+        ? `${deletedCount} compte${deletedCount > 1 ? 's' : ''} non administrateur${deletedCount > 1 ? 's' : ''} supprimé${deletedCount > 1 ? 's' : ''}.`
+        : 'Aucun compte non administrateur à supprimer.');
+      setUsersReloadKey((key) => key + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'La suppression des comptes a échoué.');
     } finally {
       setUpdatingUser(null);
     }
@@ -356,7 +396,7 @@ export default function AdminPage() {
 
         <section className="panel admin-panel">
           <AdminPanelTitle icon={PackageCheck} title="Dernières livraisons" action="/app/admin/deliveries" actionLabel="Tout voir" />
-          <DeliveriesTable jobs={appointments.slice(0, 5)} onCancel={cancel} updating={updating} />
+          <DeliveriesTable jobs={appointments.slice(0, 5)} onStatusChange={changeDeliveryStatus} updating={updating} />
         </section>
 
         <section className="admin-quick-actions">
@@ -378,7 +418,7 @@ export default function AdminPage() {
         </section>
         <section className="panel admin-panel">
           <AdminPanelTitle icon={ShieldCheck} title="Périmètre d’administration" />
-          <p className="admin-profile-description">Ce compte permet de consulter les livraisons de la plateforme, d’annuler les demandes éligibles, de créer une réservation pour un client existant et de consulter les statistiques disponibles.</p>
+          <p className="admin-profile-description">Ce compte permet de consulter les livraisons de la plateforme, de valider les demandes en attente, d’annuler les demandes éligibles et de confirmer les livraisons terminées.</p>
           <p className="admin-data-note">Les coordonnées commerciales et le profil d’une entreprise ne sont pas encore enregistrés séparément du compte administrateur.</p>
           <Link className="button secondary" to="/app/admin/analytics">Consulter les statistiques <ArrowRight size={16} /></Link>
         </section>
@@ -394,7 +434,7 @@ export default function AdminPage() {
           </select>
           <button className="button secondary small" onClick={() => void refresh()} disabled={loading}><RefreshCw size={15} /> Actualiser</button>
         </div>
-        <DeliveriesTable jobs={filteredAppointments} onCancel={cancel} updating={updating} />
+        <DeliveriesTable jobs={filteredAppointments} onStatusChange={changeDeliveryStatus} updating={updating} />
       </section>}
 
       {view === 'deliveryNew' && <div className="admin-create-grid">
@@ -450,7 +490,7 @@ export default function AdminPage() {
         <section className="panel admin-panel">
           <AdminPanelTitle icon={WalletCards} title="Historique des montants de réservation" />
           <div className="admin-finance-warning"><ShieldCheck size={19} /><p>Cette plateforme ne traite pas encore les paiements et ne génère pas de factures. Les montants ci-dessous sont les prix des prestations, pas des encaissements ou des soldes.</p></div>
-          <DeliveriesTable jobs={appointments.filter((item) => item.status === 'completed' || item.status === 'completion_requested')} onCancel={cancel} updating={updating} finance />
+          <DeliveriesTable jobs={appointments.filter((item) => item.status === 'completed' || item.status === 'completion_requested')} onStatusChange={changeDeliveryStatus} updating={updating} finance />
         </section>
         <section className="panel admin-panel">
           <AdminPanelTitle icon={WalletCards} title="Demandes de retrait des livreurs" />
@@ -490,19 +530,25 @@ export default function AdminPage() {
         <AdminPanelTitle icon={UsersRound} title="Comptes de la plateforme" />
         <div className="admin-toolbar">
           <label className="admin-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un nom, un e-mail ou un téléphone…" /></label>
-          <button className="button secondary small" onClick={() => setUsersReloadKey((key) => key + 1)} disabled={usersLoading}><RefreshCw size={15} /> Actualiser</button>
+          <div className="admin-account-toolbar-actions">
+            {adminUsers.length > 0 && <button className="button danger small" onClick={() => setConfirmDeleteAllUsers(true)} disabled={usersLoading || updatingUser !== null}><Trash2 size={15} /> Tout supprimer</button>}
+            <button className="button secondary small" onClick={() => setUsersReloadKey((key) => key + 1)} disabled={usersLoading || updatingUser !== null}><RefreshCw size={15} /> Actualiser</button>
+          </div>
         </div>
+        {usersNotice && <p className="admin-data-note" role="status">{usersNotice}</p>}
         {usersLoading ? <AdminEmpty text="Chargement des comptes…" /> : (() => {
           const query = search.trim().toLocaleLowerCase();
           const rows = adminUsers.filter((item) => `${item.name} ${item.email} ${item.phone ?? ''} ${accountRoleNames[item.role]}`.toLocaleLowerCase().includes(query));
           return rows.length ? <div className="table-wrap"><table className="admin-table"><thead><tr><th>Compte</th><th>Type</th><th>Téléphone</th><th>Ville</th><th>Statut</th><th>Action administrateur</th></tr></thead><tbody>
-            {rows.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.email}</small></td><td>{accountRoleNames[item.role]}</td><td>{item.phone || 'Non renseigné'}</td><td>{item.city || 'Non renseignée'}</td><td><span className={`admin-account-status ${item.isActive ? 'active' : 'inactive'}`}>{item.isActive ? 'Actif' : 'Désactivé'}</span></td><td><button className={`admin-account-action ${item.isActive ? 'disable' : 'enable'}`} disabled={updatingUser === item.id} onClick={() => setUserToToggle(item)}>{item.isActive ? <><Ban size={14} /> Désactiver</> : <><Check size={14} /> Réactiver</>}</button></td></tr>)}
+            {rows.map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.email}</small></td><td>{accountRoleNames[item.role]}</td><td>{item.phone || 'Non renseigné'}</td><td>{item.city || 'Non renseignée'}</td><td><span className={`admin-account-status ${item.isActive ? 'active' : 'inactive'}`}>{item.isActive ? 'Actif' : 'Désactivé'}</span></td><td><div className="admin-account-actions"><button className={`admin-account-action ${item.isActive ? 'disable' : 'enable'}`} disabled={updatingUser !== null} onClick={() => setUserToToggle(item)}>{item.isActive ? <><Ban size={14} /> Désactiver</> : <><Check size={14} /> Réactiver</>}</button><button className="admin-account-action delete" disabled={updatingUser !== null} onClick={() => setUserToDelete(item)}><Trash2 size={14} /> Supprimer</button></div></td></tr>)}
           </tbody></table></div> : <AdminEmpty text={adminUsers.length ? 'Aucun compte ne correspond à la recherche.' : 'Aucun compte client, livreur ou entreprise à afficher.'} />;
         })()}
-        <p className="admin-data-note">La désactivation bloque la connexion sans supprimer le compte ni son historique. Les comptes administrateurs ne sont pas modifiables depuis cette page.</p>
+        <p className="admin-data-note">La désactivation bloque la connexion en conservant l’historique. La suppression définitive efface le compte et ses données liées. Les comptes administrateurs ne sont pas modifiables depuis cette page.</p>
       </section>}
 
       {userToToggle && <div className="provider-logout-backdrop"><section className="provider-logout-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-account-toggle-title"><span>{userToToggle.isActive ? <Ban size={36} /> : <CheckCircle2 size={36} />}</span><h2 id="admin-account-toggle-title">{userToToggle.isActive ? 'Désactiver ce compte ?' : 'Réactiver ce compte ?'}</h2><p>{userToToggle.isActive ? `Le compte de ${userToToggle.name} ne pourra plus se connecter. Son historique sera conservé.` : `Le compte de ${userToToggle.name} pourra de nouveau se connecter.`}</p><div><button className="button secondary" onClick={() => setUserToToggle(null)} disabled={updatingUser !== null}>Annuler</button><button className="button primary" onClick={() => void confirmUserStatus()} disabled={updatingUser !== null}>{updatingUser ? 'Mise à jour…' : userToToggle.isActive ? 'Désactiver le compte' : 'Réactiver le compte'}</button></div></section></div>}
+      {userToDelete && <div className="provider-logout-backdrop"><section className="provider-logout-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-account-delete-title"><span><Trash2 size={36} /></span><h2 id="admin-account-delete-title">Supprimer définitivement ce compte ?</h2><p>Le compte de {userToDelete.name} et ses données associées (courses, services et demandes de retrait) seront supprimés. Cette action est irréversible.</p><div><button className="button secondary" onClick={() => setUserToDelete(null)} disabled={updatingUser !== null}>Annuler</button><button className="button danger" onClick={() => void deleteUser()} disabled={updatingUser !== null}>{updatingUser ? 'Suppression…' : 'Supprimer définitivement'}</button></div></section></div>}
+      {confirmDeleteAllUsers && <div className="provider-logout-backdrop"><section className="provider-logout-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-account-delete-all-title"><span><Trash2 size={36} /></span><h2 id="admin-account-delete-all-title">Supprimer tous les comptes ?</h2><p>Les {adminUsers.length} comptes clients, livreurs et entreprises ainsi que leurs données associées seront supprimés définitivement. Les comptes administrateurs seront conservés. Cette action est irréversible.</p><div><button className="button secondary" onClick={() => setConfirmDeleteAllUsers(false)} disabled={updatingUser !== null}>Annuler</button><button className="button danger" onClick={() => void deleteAllUsers()} disabled={updatingUser !== null}>{updatingUser ? 'Suppression…' : 'Tout supprimer'}</button></div></section></div>}
     </div>
   );
 }
@@ -527,7 +573,7 @@ function AdminEmpty({ text }: { text: string }) {
   return <div className="admin-empty"><PackageCheck size={24} /><span>{text}</span></div>;
 }
 
-function DeliveriesTable({ jobs, onCancel, updating, finance = false }: { jobs: Appointment[]; onCancel: (id: string) => void; updating: string | null; finance?: boolean }) {
+function DeliveriesTable({ jobs, onStatusChange, updating, finance = false }: { jobs: Appointment[]; onStatusChange: (id: string, status: AppointmentStatus) => void; updating: string | null; finance?: boolean }) {
   if (!jobs.length) return <AdminEmpty text="Aucune livraison ne correspond à ces critères." />;
   return <div className="table-wrap"><table className="admin-table"><thead><tr><th>Livraison</th><th>Date et heure</th><th>Client</th><th>{finance ? 'Montant réservé' : 'Livreur'}</th><th>Destination</th><th>Statut</th><th>Action</th></tr></thead><tbody>
     {jobs.map((job) => <tr key={job.id}>
@@ -537,7 +583,12 @@ function DeliveriesTable({ jobs, onCancel, updating, finance = false }: { jobs: 
       <td>{finance ? money(job.amount) : job.provider}</td>
       <td>{job.address}</td>
       <td><StatusBadge status={job.status} /></td>
-      <td>{['pending', 'confirmed'].includes(job.status) ? <button className="admin-cancel-button" disabled={updating === job.id} onClick={() => onCancel(job.id)}><XCircle size={14} /> Annuler</button> : <span className="admin-muted">—</span>}</td>
+      <td><div className="admin-delivery-actions">
+        {job.status === 'pending' && <button className="admin-confirm-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'confirmed')}><Check size={14} /> Valider</button>}
+        {job.status === 'completion_requested' && <button className="admin-confirm-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'completed')}><CheckCircle2 size={14} /> Valider la livraison</button>}
+        {['pending', 'confirmed'].includes(job.status) && <button className="admin-cancel-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'cancelled')}><XCircle size={14} /> Annuler</button>}
+        {!['pending', 'confirmed', 'completion_requested'].includes(job.status) && <span className="admin-muted">—</span>}
+      </div></td>
     </tr>)}
   </tbody></table></div>;
 }

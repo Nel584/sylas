@@ -1,6 +1,6 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
-from core.views import AdminUserListView, AdminUserStatusView, AnalyticsView, AppointmentViewSet, AuthOtpChallengeCreateView, AuthOtpChallengeVerifyView, CategoryViewSet, EnterpriseProfileView, NotificationViewSet, PasswordResetCompleteView, PasswordResetRequestView, PasswordResetVerifyView, ProviderEarningsView, ServiceViewSet, UserByEmailView, UserByPhoneView, UserViewSet, WithdrawalRequestListCreateView, WithdrawalRequestReviewView, health_view
+from core.views import AdminUserDeleteAllView, AdminUserDeleteView, AdminUserListView, AdminUserStatusView, AnalyticsView, AppointmentViewSet, AuthOtpChallengeCreateView, AuthOtpChallengeVerifyView, CategoryViewSet, CustomerPaymentListView, EnterpriseProfileView, NotificationViewSet, PasswordResetCompleteView, PasswordResetRequestView, PasswordResetVerifyView, ProviderEarningsView, ServiceViewSet, UserByEmailView, UserByPhoneView, UserViewSet, WithdrawalRequestListCreateView, WithdrawalRequestReviewView, health_view
 
 router = DefaultRouter()
 router.register('users', UserViewSet)
@@ -16,9 +16,12 @@ urlpatterns = [
     path('internal/auth-otp-challenges/', AuthOtpChallengeCreateView.as_view()),
     path('internal/auth-otp-challenges/<uuid:challenge_id>/verify/', AuthOtpChallengeVerifyView.as_view()),
     path('internal/admin/users/', AdminUserListView.as_view()),
+    path('internal/admin/users/delete-all/', AdminUserDeleteAllView.as_view()),
     path('internal/admin/users/<uuid:user_id>/status/', AdminUserStatusView.as_view()),
+    path('internal/admin/users/<uuid:user_id>/', AdminUserDeleteView.as_view()),
     path('internal/withdrawals/', WithdrawalRequestListCreateView.as_view()),
     path('internal/withdrawals/<uuid:withdrawal_id>/', WithdrawalRequestReviewView.as_view()),
+    path('internal/payments/', CustomerPaymentListView.as_view()),
     path('internal/provider-earnings/', ProviderEarningsView.as_view()),
     path('internal/enterprise-profiles/<uuid:user_id>/', EnterpriseProfileView.as_view()),
     path('internal/password-resets/', PasswordResetRequestView.as_view()),
