@@ -1,6 +1,8 @@
 export type Role = 'customer' | 'provider' | 'enterprise' | 'admin';
 export type AppointmentStatus = 'pending' | 'confirmed' | 'in_progress' | 'completion_requested' | 'completed' | 'cancelled';
 export type WithdrawalStatus = 'pending' | 'paid' | 'rejected';
+export type MobileMoneyOperator = 'mtn' | 'moov' | 'celtiis';
+export type MobileMoneyPaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
 
 export interface User {
   id: string;
@@ -74,6 +76,21 @@ export interface Appointment {
   address: string;
   notes: string;
   amount: number;
+}
+
+export interface MobileMoneyPayment {
+  id: string;
+  reference: string;
+  appointmentId: string;
+  deliveryTitle: string;
+  appointmentDate: string;
+  appointmentStatus: AppointmentStatus;
+  amount: number;
+  operator: MobileMoneyOperator;
+  phoneMasked: string;
+  status: MobileMoneyPaymentStatus;
+  receiptUrl: string | null;
+  createdAt: string;
 }
 
 export interface Notification {

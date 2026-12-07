@@ -5,6 +5,7 @@ import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
 import { apiRequest, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
+import { supportEmail } from '../lib/contactInfo';
 import { money, prettyDate } from '../lib/format';
 import type { Appointment, AppointmentStatus, WithdrawalRequest } from '../lib/types';
 
@@ -299,7 +300,7 @@ export default function ProviderPage() {
           <details><summary>Où consulter la valeur de mes prestations ?</summary><p>La page « Mes revenus » additionne les montants des courses confirmées comme terminées. Les retraits ne sont pas gérés ici.</p></details>
           <details><summary>Comment mettre à jour mon profil ?</summary><p>Les informations affichées viennent du compte actuellement enregistré. Contactez l’assistance pour toute correction.</p></details>
         </div></section>
-        <section className="panel provider-contact-panel"><PanelTitle icon={LifeBuoy} title="Nous contacter" /><p>Notre équipe peut vous aider pour votre compte ou une course.</p><a href="tel:+2290167891010">+229 01 67 89 10 10</a><a href="mailto:Sylas08@outlook.fr?subject=Assistance%20livreur%20Sylas">Sylas08@outlook.fr</a><Link className="button primary" to="/contact">Ouvrir la page contact <ArrowRight size={17} /></Link></section>
+        <section className="panel provider-contact-panel"><PanelTitle icon={LifeBuoy} title="Nous contacter" /><p>Notre équipe peut vous aider pour votre compte ou une course.</p><a href="tel:+2290167891010">+229 01 67 89 10 10</a><a href={`mailto:${supportEmail}?subject=Assistance%20livreur%20Sylas`}>{supportEmail}</a><Link className="button primary" to="/contact">Ouvrir la page contact <ArrowRight size={17} /></Link></section>
       </div>}
     </div>
   );

@@ -32,6 +32,25 @@ router.patch('/users/:id/status', async (req, res, next) => {
   }
 });
 
+router.delete('/users/delete-all', async (_req, res, next) => {
+  try {
+    const { data } = await dataService.delete('/admin/users/delete-all/');
+    return res.json(data);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.delete('/users/:id', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    await dataService.delete(`/admin/users/${id}/`);
+    return res.status(204).end();
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.post('/appointments', async (req, res, next) => {
   try {
     const body = z.object({

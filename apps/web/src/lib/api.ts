@@ -1,4 +1,4 @@
-import type { AdminUser, Analytics, Appointment, Category, EnterpriseProfile, Service, User, WithdrawalRequest } from './types';
+import type { AdminUser, Analytics, Appointment, Category, EnterpriseProfile, MobileMoneyPayment, Service, User, WithdrawalRequest } from './types';
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api';
 const fallbackImage = 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=1200&q=80';
@@ -154,6 +154,23 @@ export function mapAppointment(raw: Record<string, unknown>): Appointment {
     address: String(raw.address),
     notes: String(raw.notes ?? ''),
     amount: Number(raw.amount),
+  };
+}
+
+export function mapMobileMoneyPayment(raw: Record<string, unknown>): MobileMoneyPayment {
+  return {
+    id: String(raw.id),
+    reference: String(raw.reference),
+    appointmentId: String(raw.appointment_id),
+    deliveryTitle: String(raw.delivery_title ?? 'Livraison Sylas'),
+    appointmentDate: String(raw.appointment_date ?? ''),
+    appointmentStatus: raw.appointment_status as MobileMoneyPayment['appointmentStatus'],
+    amount: Number(raw.amount),
+    operator: raw.operator as MobileMoneyPayment['operator'],
+    phoneMasked: String(raw.phone_masked),
+    status: raw.status as MobileMoneyPayment['status'],
+    receiptUrl: raw.receipt_url ? String(raw.receipt_url) : null,
+    createdAt: String(raw.created_at),
   };
 }
 

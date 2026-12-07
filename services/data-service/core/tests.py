@@ -4,7 +4,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Appointment, AuthOtpChallenge, Category, EnterpriseProfile, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
+from .models import Appointment, AuthOtpChallenge, Category, EnterpriseProfile, MobileMoneyPayment, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
 
 
 class AppointmentRulesTests(TestCase):
@@ -53,6 +53,46 @@ class AppointmentRulesTests(TestCase):
         }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
         self.assertEqual(response.status_code, 201)
 
+    def test_mobile_money_booking_creates_only_a_pending_payment_with_masked_phone(self):
+        response = APIClient().post('/internal/appointments/', {
+            'service_id': str(self.service.id),
+            'customer_id': str(self.customer.id),
+            'provider_id': str(self.provider.id),
+            'date': str(date.today() + timedelta(days=4)),
+            'time': '10:00',
+            'address': 'A valid customer address',
+            'payment_operator': 'mtn',
+            'payment_phone': '+2290123456789',
+        }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+        self.assertEqual(response.status_code, 201)
+        payment = MobileMoneyPayment.objects.get(appointment_id=response.json()['id'])
+        self.assertEqual(payment.status, 'pending')
+        self.assertEqual(payment.operator, 'mtn')
+        self.assertEqual(payment.phone_masked, '+229********89')
+        self.assertNotIn('+2290123456789', str(response.json()))
+        self.assertEqual(response.json()['payment']['reference'], payment.reference)
+
+        payments = APIClient().get(
+            f'/internal/payments/?customer_id={self.customer.id}',
+            HTTP_X_INTERNAL_KEY='development-internal-key-change-me',
+        )
+        self.assertEqual(payments.status_code, 200)
+        self.assertEqual(len(payments.json()), 1)
+        self.assertEqual(payments.json()[0]['appointment_id'], response.json()['id'])
+
+    def test_mobile_money_operator_and_phone_are_required_together(self):
+        response = APIClient().post('/internal/appointments/', {
+            'service_id': str(self.service.id),
+            'customer_id': str(self.customer.id),
+            'provider_id': str(self.provider.id),
+            'date': str(date.today() + timedelta(days=5)),
+            'time': '10:00',
+            'address': 'A valid customer address',
+            'payment_operator': 'mtn',
+        }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(MobileMoneyPayment.objects.exists())
+
 
 class RegistrationRulesTests(TestCase):
     def test_provider_registration_creates_profile(self):
@@ -96,6 +136,20 @@ class RegistrationRulesTests(TestCase):
         user = User.objects.get(email='business@example.com')
         self.assertEqual(user.phone, '+2290123456789')
         self.assertEqual(user.role, 'enterprise')
+        self.assertTrue(EnterpriseProfile.objects.filter(user=user, business_name=user.name).exists())
+
+    def test_enterprise_registration_can_omit_phone(self):
+        response = APIClient().post('/internal/users/', {
+            'name': 'Sylas Enterprise',
+            'email': 'business-without-phone@example.com',
+            'password_hash': 'hashed-password',
+            'role': 'enterprise',
+            'city': 'Cotonou',
+            'is_active': True,
+        }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(email='business-without-phone@example.com')
+        self.assertIsNone(user.phone)
         self.assertTrue(EnterpriseProfile.objects.filter(user=user, business_name=user.name).exists())
 
     def test_phone_number_must_be_unique(self):
@@ -415,6 +469,7 @@ class AdminAccountManagementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual({row['id'] for row in response.json()}, {str(self.provider.id), str(self.customer.id)})
         self.assertNotIn('password_hash', response.json()[0])
+        self.assertIn('token_version', response.json()[0])
 
     def test_disabling_an_account_invalidates_its_sessions(self):
         response = self.request('patch', f'/internal/admin/users/{self.provider.id}/status/', {'is_active': False})
@@ -428,6 +483,80 @@ class AdminAccountManagementTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.admin.refresh_from_db()
         self.assertTrue(self.admin.is_active)
+
+    def test_account_deletion_removes_linked_history_and_account_data(self):
+        category = Category.objects.create(id='admin-delete-test', name='Test')
+        service = Service.objects.create(
+            provider=self.provider,
+            category=category,
+            title='Provider service',
+            description='Service used to verify permanent account deletion.',
+            city='Cotonou',
+            price=1000,
+        )
+        appointment = Appointment.objects.create(
+            service=service,
+            customer=self.customer,
+            provider=self.provider,
+            date=date.today() + timedelta(days=1),
+            time=time(10, 0),
+            address='Cotonou, quartier central',
+            amount=1000,
+        )
+        withdrawal = WithdrawalRequest.objects.create(
+            provider=self.provider,
+            amount=1000,
+            payout_phone='+2290123456789',
+        )
+
+        response = self.request('delete', f'/internal/admin/users/{self.provider.id}/')
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(User.objects.filter(pk=self.provider.id).exists())
+        self.assertFalse(Appointment.objects.filter(pk=appointment.id).exists())
+        self.assertFalse(Service.objects.filter(pk=service.id).exists())
+        self.assertFalse(WithdrawalRequest.objects.filter(pk=withdrawal.id).exists())
+        self.assertTrue(User.objects.filter(pk=self.customer.id).exists())
+
+    def test_administrator_accounts_cannot_be_deleted_from_account_management(self):
+        response = self.request('delete', f'/internal/admin/users/{self.admin.id}/')
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(User.objects.filter(pk=self.admin.id).exists())
+
+    def test_bulk_account_deletion_removes_all_non_admin_accounts_and_linked_data(self):
+        category = Category.objects.create(id='admin-delete-all-test', name='Test')
+        service = Service.objects.create(
+            provider=self.provider,
+            category=category,
+            title='Provider service',
+            description='Service used to verify bulk account deletion.',
+            city='Cotonou',
+            price=1000,
+        )
+        appointment = Appointment.objects.create(
+            service=service,
+            customer=self.customer,
+            provider=self.provider,
+            date=date.today() + timedelta(days=1),
+            time=time(11, 0),
+            address='Cotonou, quartier central',
+            amount=1000,
+        )
+        WithdrawalRequest.objects.create(
+            provider=self.provider,
+            amount=1000,
+            payout_phone='+2290123456789',
+        )
+
+        response = self.request('delete', '/internal/admin/users/delete-all/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'deleted_count': 2})
+        self.assertFalse(User.objects.filter(pk__in=[self.provider.id, self.customer.id]).exists())
+        self.assertFalse(Appointment.objects.filter(pk=appointment.id).exists())
+        self.assertFalse(Service.objects.filter(pk=service.id).exists())
+        self.assertFalse(WithdrawalRequest.objects.exists())
+        self.assertTrue(User.objects.filter(pk=self.admin.id).exists())
 
     def test_disabling_a_provider_hides_their_services(self):
         category = Category.objects.create(id='admin-account-test', name='Test')
