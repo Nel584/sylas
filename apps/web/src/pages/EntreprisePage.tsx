@@ -1,11 +1,12 @@
-import { ArrowRight, BadgeCheck, BarChart3, Building2, CalendarDays, CheckCircle2, Clock3, FileText, Headphones, MapPin, PackageCheck, Pencil, Phone, Save, ShieldCheck, Store, WalletCards } from 'lucide-react';
+import { ArrowRight, BadgeCheck, BarChart3, Building2, CalendarDays, CheckCircle2, Clock3, FileText, Headphones, PackageCheck, Pencil, Phone, Save, ShieldCheck, WalletCards } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
+import DeliveryServicePicker from '../components/DeliveryServicePicker';
 import { apiRequest, mapEnterpriseProfile } from '../lib/api';
-import { money, prettyDate } from '../lib/format';
-import type { Appointment, EnterpriseProfile, Service } from '../lib/types';
+import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
+import type { Appointment, EnterpriseProfile } from '../lib/types';
 import { useApp } from '../lib/useApp';
 
 type EnterprisePageName = 'overview' | 'profile' | 'deliveries' | 'new-delivery' | 'tracking' | 'payments' | 'analytics';
@@ -77,7 +78,7 @@ const accountProgress = (profile: EnterpriseProfile) => {
 
 export default function EnterprisePage() {
   const location = useLocation();
-  const { user, appointments, services, loading, openBooking, showToast } = useApp();
+  const { user, appointments, showToast } = useApp();
   const page = pageForPath(location.pathname);
   const [profile, setProfile] = useState<EnterpriseProfile>(() => emptyProfile(user?.name, user?.email, user?.phone ?? '', user?.city));
   const [profileLoading, setProfileLoading] = useState(true);
@@ -145,7 +146,7 @@ export default function EnterprisePage() {
 
   const upcoming = appointments.filter((item) => activeStatuses.includes(item.status));
   const completed = appointments.filter((item) => item.status === 'completed');
-  const completedValue = completed.reduce((total, item) => total + item.amount, 0);
+  const completedValue = completed.reduce((total, item) => total + (item.amount ?? 0), 0);
   const progress = accountProgress(profile);
   const initials = profile.businessName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'EN';
 
@@ -217,7 +218,7 @@ export default function EnterprisePage() {
   const renderDeliveries = (rows: Appointment[], heading: string, emptyTitle: string, showCreate = true) => (
     <section className="enterprise-info-card enterprise-delivery-table">
       <div className="enterprise-section-heading"><div><h2><PackageCheck /> {heading}</h2><p>{rows.length} livraison{rows.length === 1 ? '' : 's'}</p></div>{showCreate && <Link className="button primary small" to="/app/enterprise/deliveries/new">Créer une livraison</Link>}</div>
-      {rows.length ? <div className="table-wrap"><table><thead><tr><th>Livraison</th><th>Adresse</th><th>Date</th><th>Statut</th><th>Montant</th></tr></thead><tbody>{rows.map((item) => <tr key={item.id}><td><strong>{item.serviceTitle}</strong><small>{item.id.slice(0, 8)}</small></td><td>{item.address}</td><td>{prettyDate(item.date)}<small>{item.time}</small></td><td><StatusBadge status={item.status} /></td><td>{money(item.amount)}</td></tr>)}</tbody></table></div> : <div className="enterprise-empty-state"><PackageCheck /><strong>{emptyTitle}</strong><span>Vos livraisons apparaîtront ici dès votre première demande.</span>{showCreate && <Link className="button primary small" to="/app/enterprise/deliveries/new">Créer une livraison</Link>}</div>}
+      {rows.length ? <div className="table-wrap"><table><thead><tr><th>Livraison</th><th>Départ → arrivée</th><th>Date</th><th>Colis et instructions</th><th>Statut</th><th>Montant</th></tr></thead><tbody>{rows.map((item) => <tr key={item.id}><td><strong>{item.serviceTitle}</strong><small>{item.id.slice(0, 8)}</small></td><td>{item.pickupContactName ? <><strong>{formatAddress(item.pickupAddress, item.pickupDistrict, item.pickupCity)}</strong><small>Remise : {item.pickupContactName} · {item.pickupContactPhone}</small><strong>{formatAddress(item.destinationAddress, item.destinationDistrict, item.destinationCity)}</strong><small>Réception : {item.recipientName} · {item.recipientPhone}</small></> : item.address}</td><td>{prettyDate(item.date)}<small>{item.time}</small></td><td>{packageTypeLabel(item.packageType)}{item.notes && <small>{item.notes}</small>}</td><td><StatusBadge status={item.status} /></td><td>{money(item.amount)}</td></tr>)}</tbody></table></div> : <div className="enterprise-empty-state"><PackageCheck /><strong>{emptyTitle}</strong><span>Vos livraisons apparaîtront ici dès votre première demande.</span>{showCreate && <Link className="button primary small" to="/app/enterprise/deliveries/new">Créer une livraison</Link>}</div>}
     </section>
   );
 
@@ -238,17 +239,12 @@ export default function EnterprisePage() {
     </div>
   );
 
-  const renderNewDelivery = () => (
-    <section className="enterprise-create-delivery">
-      <div className="enterprise-page-intro"><span className="eyebrow">Services disponibles</span><h2>Choisissez un service pour votre livraison</h2><p>Votre demande sera associée au compte de l’entreprise {profile.businessName || user.name}.</p></div>
-      {loading ? <div className="enterprise-empty-state">Chargement des services…</div> : services.length ? <div className="service-grid compact-grid">{services.filter((service: Service) => service.isActive).map((service) => <div key={service.id} className="enterprise-service-choice"><div className="service-card compact"><div className="service-image-wrap"><img src={service.image} alt="" className="service-image" /></div><div className="service-card-body"><div className="service-provider">{service.provider}</div><h3>{service.title}</h3><div className="service-meta"><span><MapPin size={15} /> {service.city}</span></div><div className="service-card-footer"><div><small>Tarif</small><strong>{money(service.price)}</strong></div><button className="button primary small" onClick={() => openBooking(service)}>Choisir</button></div></div></div></div>)}</div> : <div className="enterprise-empty-state"><Store /><strong>Aucun service disponible pour le moment</strong><Link to="/tarifs#tarifs-services">Consulter le catalogue public</Link></div>}
-    </section>
-  );
+  const renderNewDelivery = () => <DeliveryServicePicker />;
 
   const renderPayments = () => (
     <section className="enterprise-info-card enterprise-delivery-table">
-      <div className="enterprise-section-heading"><div><h2><WalletCards /> Historique des paiements</h2><p>Montants liés aux livraisons terminées.</p></div></div>
-      {completed.length ? <div className="table-wrap"><table><thead><tr><th>Livraison</th><th>Date</th><th>Montant</th><th>État</th></tr></thead><tbody>{completed.map((item) => <tr key={item.id}><td><strong>{item.serviceTitle}</strong><small>{item.id.slice(0, 8)}</small></td><td>{prettyDate(item.date)}</td><td>{money(item.amount)}</td><td><span className="enterprise-payment-status"><CheckCircle2 size={15} /> Terminée</span></td></tr>)}</tbody></table></div> : <div className="enterprise-empty-state"><FileText /><strong>Aucun paiement à afficher</strong><span>Les livraisons terminées apparaîtront ici. Les factures seront disponibles lorsqu’elles seront générées par la plateforme.</span></div>}
+      <div className="enterprise-section-heading"><div><h2><WalletCards /> Montants des livraisons terminées</h2><p>Cette vue ne confirme pas un encaissement. Les prix non confirmés restent indiqués comme tels.</p></div></div>
+      {completed.length ? <div className="table-wrap"><table><thead><tr><th>Livraison</th><th>Date</th><th>Montant</th><th>Statut livraison</th></tr></thead><tbody>{completed.map((item) => <tr key={item.id}><td><strong>{item.serviceTitle}</strong><small>{item.id.slice(0, 8)}</small></td><td>{prettyDate(item.date)}</td><td>{money(item.amount)}</td><td><span className="enterprise-payment-status"><CheckCircle2 size={15} /> Terminée</span></td></tr>)}</tbody></table></div> : <div className="enterprise-empty-state"><FileText /><strong>Aucun montant à afficher</strong><span>Les montants des livraisons terminées apparaîtront ici. Cette page ne confirme pas de paiement encaissé.</span></div>}
     </section>
   );
 

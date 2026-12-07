@@ -14,6 +14,8 @@ export default function AuthPage() {
   const [params] = useSearchParams();
   const isRegister = location.pathname === '/register';
   const { user, login, register } = useApp();
+  const nextPath = params.get('next');
+  const authSwitchPath = `${isRegister ? '/login' : '/register'}${nextPath ? `?next=${encodeURIComponent(nextPath)}` : ''}`;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [password, setPassword] = useState('');
@@ -31,8 +33,13 @@ export default function AuthPage() {
   if (user) return <Navigate to={dashboardPathFor(user.role)} replace />;
 
   const destination = (role: Role) => {
-    const next = params.get('next');
-    if (next?.startsWith('/')) return next;
+    if (['/app/customer/create', '/app/enterprise/deliveries/new', '/app/admin/deliveries/new'].includes(nextPath ?? '')) {
+      if (role === 'enterprise') return '/app/enterprise/deliveries/new';
+      if (role === 'admin') return '/app/admin/deliveries/new';
+      if (role === 'customer') return '/app/customer/create';
+      return dashboardPathFor(role);
+    }
+    if (nextPath?.startsWith('/')) return nextPath;
     return dashboardPathFor(role);
   };
 
@@ -83,7 +90,7 @@ export default function AuthPage() {
             <button className="button primary full large" disabled={loading}>{loading ? 'Veuillez patienter…' : isRegister ? 'Créer mon compte et accéder à mon espace' : 'Se connecter'} <ArrowRight size={18} /></button>
             {!isRegister && <div className="sylas-forgot-password"><Link to="/mot-de-passe-oublie">Mot de passe oublié ?</Link></div>}
           </form>
-          <div className="auth-switch">{isRegister ? 'Vous avez déjà un compte ?' : 'Vous n’avez pas encore de compte ?'} <Link to={isRegister ? '/login' : '/register'}>{isRegister ? 'Se connecter' : <>Rejoindre <BrandName /></>}</Link></div>
+          <div className="auth-switch">{isRegister ? 'Vous avez déjà un compte ?' : 'Vous n’avez pas encore de compte ?'} <Link to={authSwitchPath}>{isRegister ? 'Se connecter' : <>Rejoindre <BrandName /></>}</Link></div>
           {!isRegister && <p className="sylas-join-driver">Vous souhaitez livrer avec nous ? <Link to="/register?role=provider"><Bike size={15} /> Devenir livreur</Link></p>}
         </div>
       </div>

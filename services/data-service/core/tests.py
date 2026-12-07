@@ -93,6 +93,75 @@ class AppointmentRulesTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(MobileMoneyPayment.objects.exists())
 
+    def test_detailed_delivery_saves_both_contacts_and_addresses_without_inventing_a_price(self):
+        response = APIClient().post('/internal/appointments/', {
+            'service_id': str(self.service.id),
+            'customer_id': str(self.customer.id),
+            'provider_id': str(self.provider.id),
+            'date': str(date.today() + timedelta(days=6)),
+            'time': '10:30',
+            'address': 'Rue des Palmiers, Zogbo, Cotonou',
+            'pickup_contact_name': 'Awa',
+            'pickup_contact_phone': '+2290102030405',
+            'pickup_city': 'Cotonou',
+            'pickup_district': 'Cadjehoun',
+            'pickup_address': 'Rue 123',
+            'recipient_name': 'Moussa',
+            'recipient_phone': '+2290506070809',
+            'destination_city': 'Cotonou',
+            'destination_district': 'Zogbo',
+            'destination_address': 'Rue des Palmiers',
+            'package_type': 'small',
+            'notes': 'Appeler à l’arrivée',
+        }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+
+        self.assertEqual(response.status_code, 201)
+        payload = response.json()
+        self.assertIsNone(payload['amount'])
+        self.assertEqual(payload['pickup_contact_phone'], '+2290102030405')
+        self.assertEqual(payload['recipient_phone'], '+2290506070809')
+        self.assertEqual(payload['pickup_address'], 'Rue 123')
+        self.assertEqual(payload['destination_address'], 'Rue des Palmiers')
+        self.assertEqual(payload['status'], 'pending')
+        self.assertFalse(MobileMoneyPayment.objects.filter(appointment_id=payload['id']).exists())
+
+    def test_detailed_delivery_rejects_missing_fields_and_identical_addresses(self):
+        delivery = {
+            'service_id': str(self.service.id),
+            'customer_id': str(self.customer.id),
+            'provider_id': str(self.provider.id),
+            'date': str(date.today() + timedelta(days=7)),
+            'time': '10:30',
+            'address': 'Rue 123, Cadjehoun, Cotonou',
+            'pickup_contact_name': 'Awa',
+            'pickup_contact_phone': '+2290102030405',
+            'pickup_city': 'Cotonou',
+            'pickup_district': 'Cadjehoun',
+            'pickup_address': 'Rue 123',
+            'recipient_name': 'Moussa',
+            'recipient_phone': '+2290506070809',
+            'destination_city': 'Cotonou',
+            'destination_district': 'Cadjehoun',
+            'destination_address': 'Rue 123',
+            'package_type': 'small',
+        }
+        client = APIClient()
+        missing_field = client.post(
+            '/internal/appointments/',
+            {**delivery, 'recipient_name': ''},
+            format='json',
+            HTTP_X_INTERNAL_KEY='development-internal-key-change-me',
+        )
+        same_address = client.post(
+            '/internal/appointments/',
+            delivery,
+            format='json',
+            HTTP_X_INTERNAL_KEY='development-internal-key-change-me',
+        )
+        self.assertEqual(missing_field.status_code, 400)
+        self.assertEqual(same_address.status_code, 400)
+        self.assertFalse(Appointment.objects.exists())
+
 
 class RegistrationRulesTests(TestCase):
     def test_provider_registration_creates_profile(self):
@@ -687,3 +756,89 @@ class DeliveryCategoryTests(TestCase):
         self.assertEqual(categories['boissons-eau'], 'Boissons et eau')
         self.assertEqual(categories['cadeaux-fleurs'], 'Cadeaux et fleurs')
         self.assertEqual(categories['pressing-blanchisserie'], 'Pressing et blanchisserie')
+
+
+class AdminDriverAssignmentsTests(TestCase):
+    def test_admin_driver_list_uses_recorded_appointments_and_separates_service_only_providers(self):
+        customer = User.objects.create(
+            name='Customer',
+            email='driver-assignments-customer@example.com',
+            password_hash='x',
+            role='customer',
+            city='Cotonou',
+        )
+        assigned_provider = User.objects.create(
+            name='Assigned Driver',
+            email='assigned-driver@example.com',
+            phone='+2290123456789',
+            password_hash='x',
+            role='provider',
+            city='Porto-Novo',
+        )
+        service_only_provider = User.objects.create(
+            name='Service Only Driver',
+            email='service-only-driver@example.com',
+            password_hash='x',
+            role='provider',
+            city='Parakou',
+        )
+        category = Category.objects.create(id='driver-assignment-test', name='Test')
+        assigned_service = Service.objects.create(
+            provider=assigned_provider,
+            category=category,
+            title='Assigned delivery service',
+            description='Service used to verify a recorded driver assignment.',
+            city='Porto-Novo',
+            price=5000,
+        )
+        Service.objects.create(
+            provider=service_only_provider,
+            category=category,
+            title='Unassigned delivery service',
+            description='Service used to verify service-only providers are separated.',
+            city='Parakou',
+            price=3000,
+        )
+        appointment = Appointment.objects.create(
+            service=assigned_service,
+            customer=customer,
+            provider=assigned_provider,
+            date=date.today() + timedelta(days=1),
+            time=time(10, 0),
+            address='Legacy destination address',
+            destination_city='Abomey-Calavi',
+            destination_district='Zogbadjè',
+            destination_address='Rue du marché',
+            amount=5000,
+            status='in_progress',
+        )
+
+        response = APIClient().get(
+            '/internal/admin/drivers/',
+            HTTP_X_INTERNAL_KEY='development-internal-key-change-me',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(len(payload['assigned_drivers']), 1)
+        assigned_driver = payload['assigned_drivers'][0]
+        self.assertEqual(assigned_driver['id'], str(assigned_provider.id))
+        self.assertEqual(assigned_driver['name'], 'Assigned Driver')
+        self.assertEqual(assigned_driver['phone'], '+2290123456789')
+        self.assertEqual(assigned_driver['city'], 'Porto-Novo')
+        self.assertEqual(len(assigned_driver['deliveries']), 1)
+        self.assertEqual(assigned_driver['deliveries'][0]['id'], str(appointment.id))
+        self.assertEqual(assigned_driver['deliveries'][0]['provider_id'], str(assigned_provider.id))
+        self.assertEqual(assigned_driver['deliveries'][0]['destination_address'], 'Rue du marché')
+        self.assertEqual(assigned_driver['deliveries'][0]['status'], 'in_progress')
+        self.assertEqual(payload['service_only_drivers'], [{
+            'id': str(service_only_provider.id),
+            'name': 'Service Only Driver',
+            'phone': None,
+            'city': 'Parakou',
+            'service_count': 1,
+        }])
+
+    def test_admin_driver_list_requires_internal_service_key(self):
+        response = APIClient().get('/internal/admin/drivers/')
+        self.assertEqual(response.status_code, 401)

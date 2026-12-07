@@ -7,10 +7,10 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
-import { apiRequest, mapAdminUser, mapWithdrawalRequest } from '../lib/api';
+import { apiRequest, mapAdminDriverAssignments, mapAdminUser, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
-import { money, prettyDate } from '../lib/format';
-import type { AdminUser, Appointment, AppointmentStatus, WithdrawalRequest, WithdrawalStatus } from '../lib/types';
+import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
+import type { AdminDriverAssignments, AdminUser, Appointment, AppointmentStatus, WithdrawalRequest, WithdrawalStatus } from '../lib/types';
 
 type AdminView = 'dashboard' | 'profile' | 'deliveries' | 'deliveryNew' | 'drivers' | 'tracking' | 'payments' | 'analytics' | 'users';
 
@@ -19,7 +19,7 @@ const viewCopy: Record<AdminView, { title: string; subtitle: ReactNode }> = {
   profile: { title: 'Profil entreprise', subtitle: 'Consultez les informations du compte administrateur connecté.' },
   deliveries: { title: 'Gestion des livraisons', subtitle: 'Recherchez et gérez les demandes enregistrées sur la plateforme.' },
   deliveryNew: { title: 'Création de livraison', subtitle: 'Créez une demande pour un client déjà inscrit et choisissez un service disponible.' },
-  drivers: { title: 'Livreurs affectés', subtitle: 'Retrouvez les livreurs associés aux services et demandes de livraison.' },
+  drivers: { title: 'Livreurs affectés', subtitle: 'Consultez les affectations réelles et les livraisons associées.' },
   tracking: { title: 'Suivi des livraisons', subtitle: 'Consultez les étapes de traitement déclarées pour chaque demande.' },
   payments: { title: 'Paiements et factures', subtitle: 'Consultez les montants des prestations selon leur statut.' },
   analytics: { title: 'Statistiques et rapports', subtitle: 'Analysez l’activité enregistrée et exportez les réservations.' },
@@ -71,6 +71,12 @@ export default function AdminPage() {
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersReloadKey, setUsersReloadKey] = useState(0);
+  const [driverAssignments, setDriverAssignments] = useState<AdminDriverAssignments | null>(null);
+  const [driversLoading, setDriversLoading] = useState(false);
+  const [driversError, setDriversError] = useState('');
+  const [driversReloadKey, setDriversReloadKey] = useState(0);
+  const [driverSearch, setDriverSearch] = useState('');
+  const [driverStatusFilter, setDriverStatusFilter] = useState<'all' | AppointmentStatus>('all');
   const [updatingUser, setUpdatingUser] = useState<string | null>(null);
   const [userToToggle, setUserToToggle] = useState<AdminUser | null>(null);
   const [userToDelete, setUserToDelete] = useState<AdminUser | null>(null);
@@ -114,6 +120,26 @@ export default function AdminPage() {
   }, [view, usersReloadKey]);
 
   useEffect(() => {
+    if (view !== 'drivers') return undefined;
+    let active = true;
+    const loadDriverAssignments = async () => {
+      setDriversLoading(true);
+      setDriversError('');
+      try {
+        const response = await apiRequest<Record<string, unknown>>('/admin/drivers');
+        const assignments = mapAdminDriverAssignments(response);
+        if (active) setDriverAssignments(assignments);
+      } catch (reason) {
+        if (active) setDriversError(reason instanceof Error ? reason.message : 'Impossible de charger les affectations des livreurs.');
+      } finally {
+        if (active) setDriversLoading(false);
+      }
+    };
+    void loadDriverAssignments();
+    return () => { active = false; };
+  }, [view, driversReloadKey]);
+
+  useEffect(() => {
     if (view !== 'payments') return undefined;
     let active = true;
     const loadWithdrawals = async () => {
@@ -148,11 +174,11 @@ export default function AdminPage() {
   const activeCount = activeStatuses.reduce((sum, status) => sum + Number(statusCounts[status] ?? 0), 0);
   const cancelledCount = Number(statusCounts.cancelled ?? 0);
   const completedJobs = appointments.filter((item) => item.status === 'completed');
-  const bookedValue = appointments.reduce((sum, item) => sum + item.amount, 0);
-  const completedValue = analytics?.grossBookingValue ?? completedJobs.reduce((sum, item) => sum + item.amount, 0);
+  const bookedValue = appointments.reduce((sum, item) => sum + (item.amount ?? 0), 0);
+  const completedValue = analytics?.grossBookingValue ?? completedJobs.reduce((sum, item) => sum + (item.amount ?? 0), 0);
   const unsettledValue = appointments
     .filter((item) => ['pending', 'confirmed', 'in_progress', 'completion_requested'].includes(item.status))
-    .reduce((sum, item) => sum + item.amount, 0);
+    .reduce((sum, item) => sum + (item.amount ?? 0), 0);
   const filteredAppointments = appointments.filter((item) => {
     const matchesStatus = statusFilter === 'all' || item.status === statusFilter;
     const query = search.trim().toLocaleLowerCase();
@@ -176,15 +202,13 @@ export default function AdminPage() {
   }, [appointments]);
   const maxDailyActivity = Math.max(1, ...dailyActivity.map((item) => item.total));
 
-  const drivers = useMemo(() => {
+  const dashboardDrivers = useMemo(() => {
     const rows = new Map<string, {
       id: string;
       name: string;
       city: string;
       serviceCount: number;
       jobs: Appointment[];
-      ratingTotal: number;
-      ratingCount: number;
     }>();
     for (const service of services) {
       const current = rows.get(service.providerId) ?? {
@@ -193,12 +217,8 @@ export default function AdminPage() {
         city: service.city,
         serviceCount: 0,
         jobs: [],
-        ratingTotal: 0,
-        ratingCount: 0,
       };
       current.serviceCount += 1;
-      current.ratingTotal += service.rating;
-      current.ratingCount += 1;
       rows.set(service.providerId, current);
     }
     for (const job of appointments) {
@@ -208,14 +228,28 @@ export default function AdminPage() {
         city: '',
         serviceCount: 0,
         jobs: [],
-        ratingTotal: 0,
-        ratingCount: 0,
       };
       current.jobs.push(job);
       rows.set(job.providerId, current);
     }
     return [...rows.values()].sort((a, b) => b.jobs.length - a.jobs.length || a.name.localeCompare(b.name));
   }, [appointments, services]);
+
+  const matchingAssignedDrivers = useMemo(() => {
+    const query = driverSearch.trim().toLocaleLowerCase();
+    return (driverAssignments?.assignedDrivers ?? [])
+      .filter((driver) => !query || `${driver.name} ${driver.phone ?? ''} ${driver.city}`.toLocaleLowerCase().includes(query))
+      .map((driver) => ({
+        ...driver,
+        visibleDeliveries: driver.deliveries.filter((delivery) => driverStatusFilter === 'all' || delivery.status === driverStatusFilter),
+      }))
+      .filter((driver) => driver.visibleDeliveries.length > 0);
+  }, [driverAssignments, driverSearch, driverStatusFilter]);
+  const matchingServiceOnlyDrivers = useMemo(() => {
+    const query = driverSearch.trim().toLocaleLowerCase();
+    return (driverAssignments?.serviceOnlyDrivers ?? [])
+      .filter((driver) => !query || `${driver.name} ${driver.phone ?? ''} ${driver.city}`.toLocaleLowerCase().includes(query));
+  }, [driverAssignments, driverSearch]);
 
   if (!user) return null;
 
@@ -331,7 +365,7 @@ export default function AdminPage() {
   const exportReport = () => {
     const rows = [
       ['ID', 'Service', 'Client', 'Livreur', 'Date', 'Heure', 'Statut', 'Montant FCFA'],
-      ...appointments.map((item) => [item.id, item.serviceTitle, item.customer, item.provider, item.date, item.time, statusNames[item.status], String(item.amount)]),
+      ...appointments.map((item) => [item.id, item.serviceTitle, item.customer, item.provider, item.date, item.time, statusNames[item.status], item.amount == null ? 'À confirmer' : String(item.amount)]),
     ];
     const csv = rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(';')).join('\n');
     const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
@@ -383,7 +417,7 @@ export default function AdminPage() {
         <div className="admin-dashboard-grid">
           <section className="panel admin-panel">
             <AdminPanelTitle icon={UsersRound} title="Livreurs associés aux services" action="/app/admin/drivers" actionLabel="Voir les livreurs" />
-            {drivers.length ? <div className="admin-driver-list">{drivers.slice(0, 4).map((driver) => <div key={driver.id}><span className="admin-driver-avatar">{driver.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div><strong>{driver.name}</strong><small>{driver.city || 'Zone non renseignée'} · {driver.jobs.length} livraison(s)</small></div><b>{driver.serviceCount} service(s)</b></div>)}</div> : <AdminEmpty text="Aucun livreur n’est associé à une livraison ou à un service actif." />}
+            {dashboardDrivers.length ? <div className="admin-driver-list">{dashboardDrivers.slice(0, 4).map((driver) => <div key={driver.id}><span className="admin-driver-avatar">{driver.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span><div><strong>{driver.name}</strong><small>{driver.city || 'Zone non renseignée'} · {driver.jobs.length} livraison(s)</small></div><b>{driver.serviceCount} service(s)</b></div>)}</div> : <AdminEmpty text="Aucun livreur n’est associé à une livraison ou à un service actif." />}
           </section>
           <section className="panel admin-panel">
             <AdminPanelTitle icon={CircleDollarSign} title="Valeur des prestations" action="/app/admin/payments" actionLabel="Consulter le détail" />
@@ -460,15 +494,57 @@ export default function AdminPage() {
       </div>}
 
       {view === 'drivers' && <section className="panel admin-panel">
-        <AdminPanelTitle icon={UsersRound} title="Livreurs associés" action="/app/admin/deliveries" actionLabel="Voir les livraisons" />
-        {drivers.length ? <div className="table-wrap"><table className="admin-table"><thead><tr><th>Livreur</th><th>Zone connue</th><th>Services actifs</th><th>Livraisons associées</th><th>En cours</th><th>Note service</th></tr></thead><tbody>
-          {drivers.map((driver) => {
-            const onMission = driver.jobs.filter((job) => ['in_progress', 'completion_requested'].includes(job.status)).length;
-            const averageRating = driver.ratingCount ? driver.ratingTotal / driver.ratingCount : null;
-            return <tr key={driver.id}><td><strong>{driver.name}</strong><small>{driver.id.slice(0, 8)}</small></td><td>{driver.city || 'Non renseignée'}</td><td>{driver.serviceCount}</td><td>{driver.jobs.length}</td><td>{onMission}</td><td>{averageRating === null ? '—' : `${averageRating.toFixed(1)} / 5`}</td></tr>;
-          })}
-        </tbody></table></div> : <AdminEmpty text="Aucun livreur n’est visible dans les services et livraisons chargés." />}
-        <p className="admin-data-note">Le système ne stocke pas encore les numéros de téléphone, les disponibilités ni les positions GPS des livreurs.</p>
+        <AdminPanelTitle icon={UsersRound} title="Livreurs associés à des livraisons" action="/app/admin/deliveries" actionLabel="Voir les livraisons" />
+        <div className="admin-toolbar">
+          <label className="admin-search"><Search size={17} /><input value={driverSearch} onChange={(event) => setDriverSearch(event.target.value)} placeholder="Rechercher un livreur, téléphone ou ville…" /></label>
+          <select aria-label="Filtrer les livraisons par statut" value={driverStatusFilter} onChange={(event) => setDriverStatusFilter(event.target.value as 'all' | AppointmentStatus)}>
+            <option value="all">Tous les statuts</option>
+            {Object.entries(statusNames).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+          </select>
+          <button className="button secondary small" onClick={() => setDriversReloadKey((key) => key + 1)} disabled={driversLoading}><RefreshCw size={15} /> Actualiser</button>
+        </div>
+        {driversLoading ? <AdminEmpty text="Chargement des affectations enregistrées…" />
+          : driversError ? <div className="admin-driver-error" role="alert"><p>{driversError}</p><button className="button secondary small" onClick={() => setDriversReloadKey((key) => key + 1)}>Réessayer</button></div>
+            : driverAssignments ? <>
+              <div className="admin-driver-assignment-list">
+                {matchingAssignedDrivers.length ? matchingAssignedDrivers.map((driver) => (
+                  <article className="admin-assigned-driver" key={driver.id}>
+                    <div className="admin-assigned-driver-heading">
+                      <div className="admin-assigned-driver-profile">
+                        <strong>{driver.name}</strong>
+                        <span>{driver.phone ? <a href={`tel:${driver.phone}`}>{driver.phone}</a> : 'Téléphone non renseigné'}</span>
+                        <span>{driver.city || 'Zone non renseignée'}</span>
+                      </div>
+                      <div className="admin-assigned-driver-count"><strong>{driver.deliveries.length}</strong><span>livraison(s) affectée(s)</span></div>
+                      <div className="admin-assigned-driver-count"><strong>{driver.deliveries.filter((delivery) => delivery.status === 'in_progress').length}</strong><span>en cours</span></div>
+                    </div>
+                    <div className="admin-assigned-deliveries">
+                      {driver.visibleDeliveries.map((delivery) => (
+                        <div className="admin-assigned-delivery" key={delivery.id}>
+                          <div><strong>Réf. {delivery.id}</strong><small>{prettyDate(delivery.date)} · {delivery.time}</small></div>
+                          <div><span>Destination</span><strong>{formatAddress(delivery.destinationAddress, delivery.destinationDistrict, delivery.destinationCity) || delivery.address || 'Non renseignée'}</strong></div>
+                          <StatusBadge status={delivery.status} />
+                        </div>
+                      ))}
+                    </div>
+                  </article>
+                )) : <AdminEmpty text={driverAssignments.assignedDrivers.length ? 'Aucune livraison ne correspond à la recherche et au statut choisis.' : 'Aucune livraison n’est encore affectée à un livreur. Les livreurs ayant publié un service figurent séparément ci-dessous.'} />}
+              </div>
+              <section className="admin-service-only-section">
+                <AdminPanelTitle icon={Truck} title="Livreurs avec services publiés, sans livraison affectée" />
+                {matchingServiceOnlyDrivers.length ? <div className="admin-service-only-list">
+                  {matchingServiceOnlyDrivers.map((driver) => (
+                    <div key={driver.id}>
+                      <strong>{driver.name}</strong>
+                      <span>{driver.phone || 'Téléphone non renseigné'}</span>
+                      <span>{driver.city || 'Zone non renseignée'}</span>
+                      <span>{driver.serviceCount} service(s) actif(s)</span>
+                    </div>
+                  ))}
+                </div> : <AdminEmpty text={driverAssignments.serviceOnlyDrivers.length ? 'Aucun livreur sans affectation ne correspond à la recherche.' : 'Aucun livreur avec service publié sans livraison affectée.'} />}
+              </section>
+            </> : <AdminEmpty text="Chargement des affectations enregistrées…" />}
+        <p className="admin-data-note">Les affectations proviennent de la relation enregistrée sur chaque demande. Les téléphones et villes ne s’affichent que s’ils sont renseignés dans le profil; aucune disponibilité ni position GPS n’est simulée.</p>
       </section>}
 
       {view === 'tracking' && <div className="admin-tracking-layout">
@@ -581,7 +657,7 @@ function DeliveriesTable({ jobs, onStatusChange, updating, finance = false }: { 
       <td>{prettyDate(job.date)}<small>{job.time}</small></td>
       <td>{job.customer}</td>
       <td>{finance ? money(job.amount) : job.provider}</td>
-      <td>{job.address}</td>
+      <td>{job.pickupContactName ? <><strong>Départ : {formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)}</strong><small>Remise : {job.pickupContactName} · {job.pickupContactPhone}</small><strong>Arrivée : {formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)}</strong><small>Réception : {job.recipientName} · {job.recipientPhone}</small><small>{packageTypeLabel(job.packageType)}</small>{job.notes && <small>Instructions : {job.notes}</small>}</> : job.address}</td>
       <td><StatusBadge status={job.status} /></td>
       <td><div className="admin-delivery-actions">
         {job.status === 'pending' && <button className="admin-confirm-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'confirmed')}><Check size={14} /> Valider</button>}

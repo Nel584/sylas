@@ -127,6 +127,12 @@ class Service(TimeStampedModel):
 
 class Appointment(TimeStampedModel):
     STATUS_CHOICES = [('pending','Pending'),('confirmed','Confirmed'),('in_progress','In progress'),('completion_requested','Completion requested'),('completed','Completed'),('cancelled','Cancelled')]
+    PACKAGE_TYPE_CHOICES = [
+        ('document', 'Document'),
+        ('small', 'Petit colis'),
+        ('medium', 'Colis moyen'),
+        ('large', 'Colis volumineux'),
+    ]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     service = models.ForeignKey(Service, on_delete=models.PROTECT, related_name='appointments')
     customer = models.ForeignKey(User, on_delete=models.PROTECT, related_name='customer_appointments')
@@ -135,8 +141,19 @@ class Appointment(TimeStampedModel):
     time = models.TimeField()
     address = models.TextField()
     notes = models.TextField(blank=True)
+    pickup_contact_name = models.CharField(max_length=120, blank=True)
+    pickup_contact_phone = models.CharField(max_length=20, blank=True)
+    pickup_city = models.CharField(max_length=100, blank=True)
+    pickup_district = models.CharField(max_length=120, blank=True)
+    pickup_address = models.CharField(max_length=500, blank=True)
+    recipient_name = models.CharField(max_length=120, blank=True)
+    recipient_phone = models.CharField(max_length=20, blank=True)
+    destination_city = models.CharField(max_length=100, blank=True)
+    destination_district = models.CharField(max_length=120, blank=True)
+    destination_address = models.CharField(max_length=500, blank=True)
+    package_type = models.CharField(max_length=12, choices=PACKAGE_TYPE_CHOICES, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
-    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     class Meta:
         ordering = ['-date', '-time']

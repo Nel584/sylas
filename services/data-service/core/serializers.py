@@ -183,7 +183,10 @@ class AppointmentSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'service_id', 'service_title', 'customer_id', 'customer_name', 'customer_email',
             'provider_id', 'provider_name', 'provider_email', 'date', 'time', 'address', 'notes',
-            'status', 'amount', 'payment_operator', 'payment_phone', 'payment', 'created_at', 'updated_at',
+            'pickup_contact_name', 'pickup_contact_phone', 'pickup_city', 'pickup_district', 'pickup_address',
+            'recipient_name', 'recipient_phone', 'destination_city', 'destination_district',
+            'destination_address', 'package_type', 'status', 'amount', 'payment_operator',
+            'payment_phone', 'payment', 'created_at', 'updated_at',
         ]
         read_only_fields = ['amount', 'created_at', 'updated_at']
 
@@ -202,6 +205,31 @@ class AppointmentSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         if bool(attrs.get('payment_operator')) != bool(attrs.get('payment_phone')):
             raise serializers.ValidationError('Le moyen de paiement et son numéro doivent être fournis ensemble.')
+        delivery_fields = (
+            'pickup_contact_name', 'pickup_contact_phone', 'pickup_city', 'pickup_district',
+            'pickup_address', 'recipient_name', 'recipient_phone', 'destination_city',
+            'destination_district', 'destination_address', 'package_type',
+        )
+        provided_fields = [field for field in delivery_fields if attrs.get(field)]
+        if provided_fields:
+            missing_fields = [field for field in delivery_fields if not attrs.get(field)]
+            if missing_fields:
+                raise serializers.ValidationError({
+                    field: 'Ce champ est obligatoire pour une demande de livraison détaillée.'
+                    for field in missing_fields
+                })
+            if attrs.get('payment_operator') or attrs.get('payment_phone'):
+                raise serializers.ValidationError('Le paiement sera proposé après confirmation du tarif de la livraison.')
+            pickup = tuple(attrs.get(field, '').strip().casefold() for field in (
+                'pickup_city', 'pickup_district', 'pickup_address',
+            ))
+            destination = tuple(attrs.get(field, '').strip().casefold() for field in (
+                'destination_city', 'destination_district', 'destination_address',
+            ))
+            if pickup == destination:
+                raise serializers.ValidationError({
+                    'destination_address': 'L’adresse d’arrivée doit être différente de l’adresse de départ.'
+                })
         instance = self.instance
         service = attrs.get('service') or (instance.service if instance else None)
         customer = attrs.get('customer') or (instance.customer if instance else None)
@@ -223,7 +251,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        validated_data['amount'] = validated_data['service'].price
+        is_detailed_delivery = bool(validated_data.get('pickup_contact_name'))
+        validated_data['amount'] = None if is_detailed_delivery else validated_data['service'].price
         payment_operator = validated_data.pop('payment_operator', None)
         payment_phone = validated_data.pop('payment_phone', None)
         try:
@@ -243,7 +272,13 @@ class AppointmentSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         # Appointment ownership and service identity are immutable after booking.
-        for field in ('service', 'customer', 'provider', 'date', 'time', 'address', 'notes', 'amount', 'payment_operator', 'payment_phone'):
+        for field in (
+            'service', 'customer', 'provider', 'date', 'time', 'address', 'notes', 'amount',
+            'pickup_contact_name', 'pickup_contact_phone', 'pickup_city', 'pickup_district',
+            'pickup_address', 'recipient_name', 'recipient_phone', 'destination_city',
+            'destination_district', 'destination_address', 'package_type',
+            'payment_operator', 'payment_phone',
+        ):
             validated_data.pop(field, None)
         return super().update(instance, validated_data)
 
