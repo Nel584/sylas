@@ -14,6 +14,21 @@ class ProviderProfileSerializer(serializers.ModelSerializer):
         fields = ['business_name', 'bio', 'verified', 'rating', 'review_count', 'service_radius_km']
         read_only_fields = ['verified', 'rating', 'review_count']
 
+
+class ProviderProfileInput(serializers.Serializer):
+    full_name = serializers.CharField(max_length=120, min_length=2, trim_whitespace=True)
+    phone = serializers.RegexField(r'^\+[1-9]\d{7,14}$')
+    transport_modes = serializers.ListField(
+        child=serializers.ChoiceField(choices=['motorcycle', 'car']),
+        min_length=1,
+        max_length=2,
+    )
+
+    def validate_transport_modes(self, value):
+        if len(set(value)) != len(value):
+            raise serializers.ValidationError('Chaque moyen de déplacement ne peut être sélectionné qu’une fois.')
+        return value
+
 class EnterpriseProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = EnterpriseProfile

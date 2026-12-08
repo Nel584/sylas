@@ -195,6 +195,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     showToast('Vous êtes déconnecté.');
   };
 
+  const updateCurrentUser = (updates: Pick<User, 'name' | 'phone'>) => {
+    setUser((current) => current ? {
+      ...current,
+      ...updates,
+      avatar: updates.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase(),
+    } : current);
+  };
+
   const bookService = async ({
     service,
     date,
@@ -303,6 +311,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     login,
     register,
     logout,
+    updateCurrentUser,
     refreshData,
     openBooking: setSelectedService,
     closeBooking: () => setSelectedService(null),

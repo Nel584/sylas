@@ -1,13 +1,13 @@
-import { ArrowRight, BadgeCheck, Bike, CalendarDays, Check, Clock3, DollarSign, LifeBuoy, MapPin, PackageCheck, Plus, Search, Settings, ShieldCheck, Star, UserRound, X } from 'lucide-react';
+import { ArrowRight, BadgeCheck, Bike, CalendarDays, Car, Check, Clock3, DollarSign, LifeBuoy, MapPin, PackageCheck, Plus, Save, Search, Settings, ShieldCheck, Star, Upload, UserRound, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
-import { apiRequest, mapWithdrawalRequest } from '../lib/api';
+import { apiRequest, mapCourierProfile, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
 import { supportEmail } from '../lib/contactInfo';
 import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
-import type { Appointment, AppointmentStatus, WithdrawalRequest } from '../lib/types';
+import type { Appointment, AppointmentStatus, CourierDocumentKind, CourierProfile, CourierTransport, WithdrawalRequest } from '../lib/types';
 
 const emptyService = {
   category: 'cleaning',
@@ -28,7 +28,7 @@ const viewCopy = {
   livraisons: { title: 'Mes livraisons', subtitle: 'Suivez les courses que vous avez acceptées.' },
   revenus: { title: 'Mes revenus', subtitle: 'Consultez la valeur de vos prestations terminées.' },
   historique: { title: 'Mon historique', subtitle: 'Retrouvez les courses clôturées et leur statut.' },
-  profil: { title: 'Mon profil', subtitle: <>Les informations disponibles sur votre compte <BrandName />.</> },
+  profil: { title: 'Mon profil', subtitle: <>Renseignez vos informations et vos justificatifs de livreur <BrandName />.</> },
   parametres: { title: 'Paramètres', subtitle: 'Consultez les informations et options de votre espace.' },
   aide: { title: 'Centre d’aide et support', subtitle: 'Retrouvez des réponses et contactez notre équipe.' },
 } as const;
@@ -182,6 +182,7 @@ export default function ProviderPage() {
           <h1>{currentView === 'dashboard' ? `${pageCopy.title} ${user.name} !` : pageCopy.title}</h1>
           <p>{pageCopy.subtitle}</p>
           {currentView === 'dashboard' && <Link className="provider-hero-cta" to="/app/provider/courses"><span><Check size={17} /></span>Ensemble, allons plus loin !</Link>}
+          {currentView === 'dashboard' && <Link className="provider-profile-cta" to="/app/provider/profil"><UserRound size={16} /> Renseigner mon profil et mes justificatifs</Link>}
         </div>
         <img src="/images/sylas-home-courier.png" alt="Livreur Sylas prêt à effectuer une livraison" />
       </section>
@@ -284,7 +285,7 @@ export default function ProviderPage() {
       {currentView === 'historique' && <section className="panel provider-standalone-panel"><PanelTitle icon={Clock3} title="Historique de mes courses" /><div className="provider-history-list">{historyJobs.length ? historyJobs.map((job) => <HistoryRow key={job.id} job={job} />) : <EmptyState title="Aucune course terminée" text="Votre historique se remplira au fil des livraisons." />}</div></section>}
 
       {currentView === 'profil' && <div className="provider-profile-grid">
-        <section className="panel"><PanelTitle icon={UserRound} title="Informations personnelles" /><div className="provider-profile-card"><span className="provider-profile-avatar">{user.avatar}</span><div><h2>{user.name}</h2><p><span>E-mail</span><strong>{user.email}</strong></p><p><span>Ville</span><strong>{user.city || 'Non renseignée'}</strong></p><p><span>Compte</span><strong className="provider-verified"><ShieldCheck size={16} /> Livreur <BrandName /></strong></p></div></div><p className="provider-disclaimer">Les coordonnées enregistrées dans le compte sont affichées ici. La modification du profil n’est pas encore disponible.</p></section>
+        <CourierProfilePanel />
         <section className="panel"><PanelTitle icon={BadgeCheck} title="Mes services publiés" /><div className="provider-service-list">{providerServices.map((service) => <div key={service.id}><span className="service-mini-image"><img src={service.image} alt="" /></span><div><strong>{service.title}</strong><small>{service.categoryName} · {service.city} · {service.duration}</small></div><span className="status-badge confirmed">Actif</span><strong>{money(service.price)}</strong></div>)}{providerServices.length === 0 && <EmptyState title="Aucun service publié" text="Les services de votre compte apparaîtront dans cette section." />}</div></section>
       </div>}
 
@@ -298,12 +299,174 @@ export default function ProviderPage() {
           <details><summary>Comment accepter une course ?</summary><p>Ouvrez « Mes courses », puis sélectionnez « Accepter » sur une demande en attente qui vous est attribuée.</p></details>
           <details><summary>Comment mettre à jour le statut d’une livraison ?</summary><p>Dans « Mes livraisons », démarrez la course acceptée. Une fois terminée, demandez la confirmation du client.</p></details>
           <details><summary>Où consulter la valeur de mes prestations ?</summary><p>La page « Mes revenus » additionne les montants des courses confirmées comme terminées. Les retraits ne sont pas gérés ici.</p></details>
-          <details><summary>Comment mettre à jour mon profil ?</summary><p>Les informations affichées viennent du compte actuellement enregistré. Contactez l’assistance pour toute correction.</p></details>
+          <details><summary>Comment mettre à jour mon profil ?</summary><p>Ouvrez « Mon profil » pour corriger vos coordonnées, choisir vos véhicules et ajouter vos justificatifs.</p></details>
         </div></section>
         <section className="panel provider-contact-panel"><PanelTitle icon={LifeBuoy} title="Nous contacter" /><p>Notre équipe peut vous aider pour votre compte ou une course.</p><a href="tel:+2290167891010">+229 01 67 89 10 10</a><a href={`mailto:${supportEmail}?subject=Assistance%20livreur%20Sylas`}>{supportEmail}</a><Link className="button primary" to="/contact">Ouvrir la page contact <ArrowRight size={17} /></Link></section>
       </div>}
     </div>
   );
+}
+
+const emptyCourierProfile = (): CourierProfile => ({
+  fullName: '',
+  phone: '',
+  transportModes: [],
+  documents: {
+    identity_document: { uploaded: false, fileName: '' },
+    identity_photo: { uploaded: false, fileName: '' },
+    driver_license_document: { uploaded: false, fileName: '' },
+    motorcycle_document: { uploaded: false, fileName: '' },
+    car_document: { uploaded: false, fileName: '' },
+  },
+});
+
+function CourierProfilePanel() {
+  const { user, showToast, updateCurrentUser } = useApp();
+  const userId = user?.id;
+  const userName = user?.name ?? '';
+  const userPhone = user?.phone ?? '';
+  const [profile, setProfile] = useState<CourierProfile>(emptyCourierProfile);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploadingDocument, setUploadingDocument] = useState<CourierDocumentKind | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    let active = true;
+    setLoading(true);
+    apiRequest<Record<string, unknown>>('/provider/profile')
+      .then((raw) => {
+        if (!active) return;
+        const mapped = mapCourierProfile(raw);
+        setProfile({
+          ...mapped,
+          fullName: mapped.fullName || userName,
+          phone: mapped.phone || userPhone,
+        });
+      })
+      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Impossible de charger votre dossier livreur.'))
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [userId, userName, userPhone]);
+
+  if (!user) return null;
+
+  const toggleTransport = (mode: CourierTransport, checked: boolean) => {
+    setProfile((current) => ({
+      ...current,
+      transportModes: checked
+        ? [...current.transportModes.filter((item) => item !== mode), mode]
+        : current.transportModes.filter((item) => item !== mode),
+    }));
+  };
+
+  const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      const raw = await apiRequest<Record<string, unknown>>('/provider/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          full_name: profile.fullName.trim(),
+          phone: profile.phone.trim(),
+          transport_modes: profile.transportModes,
+        }),
+      });
+      const saved = mapCourierProfile(raw);
+      setProfile(saved);
+      updateCurrentUser({ name: saved.fullName, phone: saved.phone });
+      showToast('Votre profil livreur a été enregistré.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Impossible d’enregistrer votre profil livreur.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const uploadDocument = async (kind: CourierDocumentKind, file: File) => {
+    setError('');
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Chaque fichier doit faire 5 Mo ou moins.');
+      return;
+    }
+    if (kind === 'identity_photo' && !file.type.startsWith('image/')) {
+      setError('La photo d’identité doit être un fichier image.');
+      return;
+    }
+    setUploadingDocument(kind);
+    try {
+      const result = await apiRequest<{ uploaded: boolean; file_name: string }>(`/provider/profile/documents/${kind}`, {
+        method: 'POST',
+        body: file,
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Document-Content-Type': file.type,
+          'X-Document-Name': encodeURIComponent(file.name),
+        },
+      });
+      setProfile((current) => ({
+        ...current,
+        documents: { ...current.documents, [kind]: { uploaded: result.uploaded, fileName: result.file_name } },
+      }));
+      showToast('Le justificatif a été enregistré dans votre dossier privé.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Impossible d’enregistrer ce justificatif.');
+    } finally {
+      setUploadingDocument(null);
+    }
+  };
+
+  const requiredDocuments: CourierDocumentKind[] = [
+    'identity_document', 'identity_photo', 'driver_license_document',
+    ...(profile.transportModes.includes('motorcycle') ? ['motorcycle_document' as const] : []),
+    ...(profile.transportModes.includes('car') ? ['car_document' as const] : []),
+  ];
+  const completedItems = [
+    Boolean(profile.fullName.trim()),
+    Boolean(profile.phone.trim()),
+    profile.transportModes.length > 0,
+    ...requiredDocuments.map((kind) => profile.documents[kind].uploaded),
+  ].filter(Boolean).length;
+  const completion = Math.round(completedItems / (requiredDocuments.length + 3) * 100);
+
+  const documentFields: Array<{ kind: CourierDocumentKind; label: string; description: string; accept: string }> = [
+    { kind: 'identity_document', label: 'Pièce d’identité', description: 'Carte nationale, passeport ou document officiel.', accept: '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp' },
+    { kind: 'identity_photo', label: 'Photo d’identité', description: 'Une photo récente, nette et cadrée.', accept: 'image/jpeg,image/png,image/webp' },
+    { kind: 'driver_license_document', label: 'Permis de conduire', description: 'Permis adapté au véhicule utilisé.', accept: '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp' },
+    ...(profile.transportModes.includes('motorcycle') ? [{ kind: 'motorcycle_document' as const, label: 'Pièce de la moto', description: 'Carte grise ou document du véhicule.', accept: '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp' }] : []),
+    ...(profile.transportModes.includes('car') ? [{ kind: 'car_document' as const, label: 'Pièce de la voiture', description: 'Carte grise ou document du véhicule.', accept: '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp' }] : []),
+  ];
+
+  return <section className="panel provider-courier-profile-panel">
+    <PanelTitle icon={UserRound} title="Mon dossier livreur" />
+    <p className="provider-panel-intro">Renseignez vos coordonnées, les véhicules à votre disposition et les justificatifs associés.</p>
+    <div className="provider-profile-completion"><span>Dossier complété</span><strong>{completion} %</strong><i><b style={{ width: `${completion}%` }} /></i></div>
+    <form className="provider-courier-profile-form" onSubmit={(event) => void saveProfile(event)}>
+      <label>Nom complet<input required minLength={2} maxLength={120} autoComplete="name" value={profile.fullName} onChange={(event) => setProfile((current) => ({ ...current, fullName: event.target.value }))} /></label>
+      <label>Téléphone de contact<input required type="tel" maxLength={16} pattern="\+[1-9][0-9]{7,14}" title="Format international, par exemple +2290123456789" placeholder="+2290123456789" value={profile.phone} onChange={(event) => setProfile((current) => ({ ...current, phone: event.target.value }))} /></label>
+      <fieldset className="provider-transport-options">
+        <legend>Moyen de déplacement disponible</legend>
+        <label><input type="checkbox" checked={profile.transportModes.includes('motorcycle')} onChange={(event) => toggleTransport('motorcycle', event.target.checked)} /><Bike size={18} /> Moto</label>
+        <label><input type="checkbox" checked={profile.transportModes.includes('car')} onChange={(event) => toggleTransport('car', event.target.checked)} /><Car size={18} /> Voiture</label>
+      </fieldset>
+      <button className="button primary" type="submit" disabled={saving || loading || profile.transportModes.length === 0}><Save size={17} />{saving ? 'Enregistrement…' : 'Enregistrer mes informations'}</button>
+    </form>
+    <div className="provider-courier-documents">
+      <div className="provider-panel-title"><h2><Upload size={19} />Pièces justificatives</h2></div>
+      <p className="provider-document-privacy">Les fichiers sont privés et accessibles uniquement depuis ce compte. PDF, JPEG, PNG ou WebP, 5 Mo maximum par fichier.</p>
+      {loading ? <p className="provider-panel-intro">Chargement de votre dossier…</p> : <div className="provider-document-list">{documentFields.map(({ kind, label, description, accept }) => <label className="provider-document-row" key={kind}>
+        <span><strong>{label}</strong><small>{description}</small>{profile.documents[kind].uploaded && <em>Enregistré : {profile.documents[kind].fileName}</em>}</span>
+        <span className="button secondary small">{uploadingDocument === kind ? 'Envoi…' : profile.documents[kind].uploaded ? 'Remplacer' : 'Ajouter'}<input type="file" aria-label={`${label} : ${profile.documents[kind].uploaded ? 'remplacer le fichier' : 'ajouter un fichier'}`} accept={accept} disabled={uploadingDocument !== null} onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void uploadDocument(kind, file);
+        }} /></span>
+      </label>)}</div>}
+    </div>
+    {error && <p className="auth-error" role="alert">{error}</p>}
+  </section>;
 }
 
 function Metric({ icon: Icon, label, value, detail, to }: { icon: typeof Bike; label: string; value: string | number; detail: string; to?: string }) {

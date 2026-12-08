@@ -63,6 +63,7 @@ export interface AppContextValue {
   login: (input: { email: string; password: string }) => Promise<User>;
   register: (input: RegistrationInput) => Promise<User>;
   logout: () => void;
+  updateCurrentUser: (updates: Pick<User, 'name' | 'phone'>) => void;
   refreshData: () => Promise<void>;
   openBooking: (service: Service) => void;
   closeBooking: () => void;
