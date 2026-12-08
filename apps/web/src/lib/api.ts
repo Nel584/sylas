@@ -1,4 +1,4 @@
-import type { AdminDriverAssignments, AdminUser, Analytics, Appointment, Category, EnterpriseProfile, MobileMoneyPayment, Service, User, WithdrawalRequest } from './types';
+import type { AdminDriverAssignments, AdminUser, Analytics, Appointment, Category, CourierDocumentKind, CourierProfile, CourierTransport, EnterpriseProfile, MobileMoneyPayment, Service, User, WithdrawalRequest } from './types';
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api';
 const fallbackImage = 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=1200&q=80';
@@ -64,6 +64,28 @@ export function mapEnterpriseProfile(raw: Record<string, unknown>): EnterprisePr
     logoUrl: String(raw.logo_url ?? ''),
     coverUrl: String(raw.cover_url ?? ''),
     verified: Boolean(raw.verified),
+  };
+}
+
+export function mapCourierProfile(raw: Record<string, unknown>): CourierProfile {
+  const rawDocuments = raw.documents && typeof raw.documents === 'object' && !Array.isArray(raw.documents)
+    ? raw.documents as Record<string, unknown>
+    : {};
+  const kinds: CourierDocumentKind[] = ['identity_document', 'identity_photo', 'driver_license_document', 'motorcycle_document', 'car_document'];
+  const documents = Object.fromEntries(kinds.map((kind) => {
+    const value = rawDocuments[kind] && typeof rawDocuments[kind] === 'object' && !Array.isArray(rawDocuments[kind])
+      ? rawDocuments[kind] as Record<string, unknown>
+      : {};
+    return [kind, { uploaded: Boolean(value.uploaded), fileName: String(value.file_name ?? '') }];
+  })) as CourierProfile['documents'];
+  const transportModes = Array.isArray(raw.transport_modes)
+    ? raw.transport_modes.filter((mode): mode is CourierTransport => mode === 'motorcycle' || mode === 'car')
+    : [];
+  return {
+    fullName: String(raw.full_name ?? ''),
+    phone: String(raw.phone ?? ''),
+    transportModes,
+    documents,
   };
 }
 

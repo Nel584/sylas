@@ -1,6 +1,6 @@
 import { ClipboardList, HeartPulse, Pencil, RefreshCw, Trash2, Truck } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { apiRequest, mapAdminDriverAssignments, mapAdminUser } from '../lib/api';
+import { apiRequest, mapAdminUser } from '../lib/api';
 import { money, prettyDate } from '../lib/format';
 import { useApp } from '../lib/useApp';
 import type { AdminRecord, AdminRecordType, AdminUser } from '../lib/types';
@@ -74,10 +74,6 @@ const fieldsByType: Record<AdminRecordType, Field[]> = {
   ],
 };
 
-const today = () => new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Africa/Porto-Novo', year: 'numeric', month: '2-digit', day: '2-digit',
-}).format(new Date());
-
 function recordDuration(record: AdminRecord) {
   if (record.record_type === 'absence' && record.data.starts_on && record.data.ends_on) {
     const start = new Date(`${record.data.starts_on}T00:00:00Z`).getTime();
@@ -99,7 +95,6 @@ export default function AdminOperationsPage() {
   const { appointments } = useApp();
   const [records, setRecords] = useState<AdminRecord[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [drivers, setDrivers] = useState<Array<{ id: string; name: string }>>([]);
   const [type, setType] = useState<AdminRecordType>('incident');
   const [recordId, setRecordId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -115,14 +110,11 @@ export default function AdminOperationsPage() {
     setLoading(true);
     setError('');
     try {
-      const [recordRows, userRows, driverRows] = await Promise.all([
+      const [recordRows, userRows] = await Promise.all([
         apiRequest<AdminRecord[]>('/admin/records'), apiRequest<Array<Record<string, unknown>>>('/admin/users'),
-        apiRequest<Record<string, unknown>>('/admin/drivers'),
       ]);
       setRecords(recordRows);
       setUsers(userRows.map(mapAdminUser));
-      const assignments = mapAdminDriverAssignments(driverRows);
-      setDrivers(assignments.assignedDrivers.map(({ id, name }) => ({ id, name })));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Impossible de charger les registres.');
     } finally { setLoading(false); }

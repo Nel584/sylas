@@ -45,7 +45,7 @@ class Command(BaseCommand):
             role='customer',
         )
 
-        ProviderProfile.objects.get_or_create(
+        provider_profile, _ = ProviderProfile.objects.get_or_create(
             user=provider,
             defaults={
                 'business_name': 'Livreur Sylas (démo)',
@@ -53,8 +53,12 @@ class Command(BaseCommand):
                 'verified': True,
                 'rating': 4.8,
                 'review_count': 1,
+                'transport_modes': ['motorcycle'],
             },
         )
+        if not provider_profile.transport_modes:
+            provider_profile.transport_modes = ['motorcycle']
+            provider_profile.save(update_fields=['transport_modes', 'updated_at'])
 
         category, _ = Category.objects.get_or_create(
             id='colis-documents',

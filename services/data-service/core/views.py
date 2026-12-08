@@ -1,16 +1,21 @@
 import hmac
+import re
+import uuid
+from urllib.parse import unquote
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, Q, Sum
 from django.db.models.functions import Lower
-from django.http import Http404, JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
 from .models import AdminRecord, Appointment, AppointmentStatusHistory, AuthOtpChallenge, Category, EnterpriseProfile, MobileMoneyPayment, Notification, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
-from .serializers import AdminAppointmentOperationsInput, AdminRecordSerializer, AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, MobileMoneyPaymentSerializer, NotificationSerializer, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
+from .serializers import AdminAppointmentOperationsInput, AdminRecordSerializer, AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, MobileMoneyPaymentSerializer, NotificationSerializer, ProviderProfileInput, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
 
 def health_view(_request):
     # Keep container health independent from DRF authentication, renderers,
@@ -446,6 +451,156 @@ class EnterpriseProfileView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
+
+
+PROVIDER_DOCUMENT_FIELDS = {
+    'identity_document': ('identity_document', 'identity_document_name', 'identity_document_content_type'),
+    'identity_photo': ('identity_photo', 'identity_photo_name', 'identity_photo_content_type'),
+    'driver_license_document': ('driver_license_document', 'driver_license_document_name', 'driver_license_document_content_type'),
+    'motorcycle_document': ('motorcycle_document', 'motorcycle_document_name', 'motorcycle_document_content_type'),
+    'car_document': ('car_document', 'car_document_name', 'car_document_content_type'),
+}
+PROVIDER_DOCUMENT_TYPES = {
+    'application/pdf': {'.pdf'},
+    'image/jpeg': {'.jpg', '.jpeg'},
+    'image/png': {'.png'},
+    'image/webp': {'.webp'},
+}
+MAX_PROVIDER_DOCUMENT_BYTES = 5 * 1024 * 1024
+
+
+def provider_profile_payload(user, profile):
+    documents = {}
+    for kind, (file_field, name_field, _content_type_field) in PROVIDER_DOCUMENT_FIELDS.items():
+        documents[kind] = {
+            'uploaded': bool(getattr(profile, file_field)),
+            'file_name': getattr(profile, name_field),
+        }
+    return {
+        'full_name': user.name,
+        'phone': user.phone or '',
+        'transport_modes': profile.transport_modes or [],
+        'documents': documents,
+    }
+
+
+def valid_provider_document_signature(content, content_type):
+    if content_type == 'application/pdf':
+        return content.startswith(b'%PDF-')
+    if content_type == 'image/jpeg':
+        return content.startswith(b'\xff\xd8\xff')
+    if content_type == 'image/png':
+        return content.startswith(b'\x89PNG\r\n\x1a\n')
+    if content_type == 'image/webp':
+        return len(content) >= 12 and content.startswith(b'RIFF') and content[8:12] == b'WEBP'
+    return False
+
+
+class ProviderProfileView(APIView):
+    def get_objects(self, user_id):
+        user = User.objects.get(pk=user_id, role='provider')
+        profile, _ = ProviderProfile.objects.get_or_create(
+            user=user,
+            defaults={'business_name': user.name, 'bio': 'Livreur Sylas.'},
+        )
+        return user, profile
+
+    def get(self, _request, user_id):
+        try:
+            user, profile = self.get_objects(user_id)
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        return Response(provider_profile_payload(user, profile))
+
+    def patch(self, request, user_id):
+        body = ProviderProfileInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            user, profile = self.get_objects(user_id)
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        values = body.validated_data
+        if User.objects.filter(phone=values['phone']).exclude(pk=user.pk).exists():
+            raise serializers.ValidationError({'phone': 'Ce numéro est déjà associé à un autre compte.'})
+        with transaction.atomic():
+            user.name = values['full_name']
+            user.phone = values['phone']
+            user.save(update_fields=['name', 'phone', 'updated_at'])
+            profile.transport_modes = values['transport_modes']
+            profile.save(update_fields=['transport_modes', 'updated_at'])
+        return Response(provider_profile_payload(user, profile))
+
+
+class ProviderProfileDocumentView(APIView):
+    def get_objects(self, user_id, kind):
+        fields = PROVIDER_DOCUMENT_FIELDS.get(kind)
+        if fields is None:
+            raise Http404
+        try:
+            user = User.objects.get(pk=user_id, role='provider')
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        profile, _ = ProviderProfile.objects.get_or_create(
+            user=user,
+            defaults={'business_name': user.name, 'bio': 'Livreur Sylas.'},
+        )
+        return profile, fields
+
+    def post(self, request, user_id, kind):
+        profile, (file_field, name_field, content_type_field) = self.get_objects(user_id, kind)
+        content = request._request.body
+        content_type = request.META.get('HTTP_X_DOCUMENT_CONTENT_TYPE', '').lower()
+        encoded_name = request.META.get('HTTP_X_DOCUMENT_NAME', '')
+        try:
+            original_name = unquote(encoded_name)
+        except Exception:
+            original_name = ''
+        original_name = original_name.replace('\\', '/').split('/')[-1]
+        original_name = re.sub(r'[\x00-\x1f\x7f]', '', original_name).strip()[:180]
+        if content_type not in PROVIDER_DOCUMENT_TYPES or (kind == 'identity_photo' and not content_type.startswith('image/')):
+            return Response({'message': 'Format accepté : PDF, JPEG, PNG ou WebP (image uniquement pour la photo).'}, status=status.HTTP_400_BAD_REQUEST)
+        suffix = original_name.rsplit('.', 1)[-1].lower() if '.' in original_name else ''
+        expected_extensions = PROVIDER_DOCUMENT_TYPES.get(content_type, set())
+
+        if not content or len(content) > MAX_PROVIDER_DOCUMENT_BYTES:
+            return Response({'message': 'Le fichier est vide ou dépasse la limite de 5 Mo.'}, status=status.HTTP_400_BAD_REQUEST)
+        if suffix and f'.{suffix}' not in expected_extensions:
+            return Response({'message': 'Le format du fichier ne correspond pas à son type.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not valid_provider_document_signature(content, content_type):
+            return Response({'message': 'Le contenu du fichier ne correspond pas à un document valide de ce format.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        canonical_extension = sorted(expected_extensions)[0]
+        if not original_name:
+            original_name = f'{kind}{canonical_extension}'
+        stored_file = getattr(profile, file_field)
+        previous_name = stored_file.name
+        extension = f'.{suffix}' if suffix in {item.lstrip('.') for item in expected_extensions} else canonical_extension
+        stored_file.save(
+            f'{profile.user_id}/{kind}/{uuid.uuid4().hex}{extension}',
+            ContentFile(content),
+            save=False,
+        )
+        setattr(profile, name_field, original_name)
+        setattr(profile, content_type_field, content_type)
+        profile.save(update_fields=[file_field, name_field, content_type_field, 'updated_at'])
+        if previous_name and previous_name != stored_file.name:
+            default_storage.delete(previous_name)
+        return Response({'kind': kind, 'uploaded': True, 'file_name': original_name}, status=status.HTTP_201_CREATED)
+
+    def get(self, _request, user_id, kind):
+        profile, (file_field, name_field, content_type_field) = self.get_objects(user_id, kind)
+        stored_file = getattr(profile, file_field)
+        if not stored_file:
+            raise Http404
+        response = FileResponse(
+            stored_file.open('rb'),
+            as_attachment=False,
+            filename=getattr(profile, name_field) or 'document',
+            content_type=getattr(profile, content_type_field) or 'application/octet-stream',
+        )
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
 
 class PasswordResetRequestInput(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
