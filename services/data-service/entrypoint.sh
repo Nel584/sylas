@@ -2,5 +2,6 @@
 set -eu
 python manage.py migrate --noinput
 python manage.py seed_demo
+python manage.py seed_sylas_demo
 python manage.py collectstatic --noinput
 exec gunicorn config.wsgi:application --bind 0.0.0.0:5173 --workers 3 --timeout 60

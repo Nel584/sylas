@@ -14,6 +14,7 @@ import enterpriseRoutes from './routes/enterprise.js';
 import withdrawalRoutes from './routes/withdrawals.js';
 import contactRoutes from './routes/contact.js';
 import paymentRoutes from './routes/payments.js';
+import providerRoutes from './routes/provider.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,6 +42,7 @@ app.use('/api/services', serviceRoutes);
 app.use('/api/appointments', appointmentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/enterprise', enterpriseRoutes);
+app.use('/api/provider', providerRoutes);
 app.use('/api/withdrawals', withdrawalRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/contact', contactRoutes);

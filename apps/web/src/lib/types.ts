@@ -4,6 +4,20 @@ export type WithdrawalStatus = 'pending' | 'paid' | 'rejected';
 export type MobileMoneyOperator = 'mtn' | 'moov' | 'celtiis';
 export type MobileMoneyPaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
 export type PackageType = 'document' | 'small' | 'medium' | 'large';
+export type CourierTransport = 'motorcycle' | 'car';
+export type CourierDocumentKind = 'identity_document' | 'identity_photo' | 'driver_license_document' | 'motorcycle_document' | 'car_document';
+
+export interface CourierDocument {
+  uploaded: boolean;
+  fileName: string;
+}
+
+export interface CourierProfile {
+  fullName: string;
+  phone: string;
+  transportModes: CourierTransport[];
+  documents: Record<CourierDocumentKind, CourierDocument>;
+}
 
 export interface User {
   id: string;

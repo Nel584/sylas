@@ -73,6 +73,22 @@ class ProviderProfile(TimeStampedModel):
     rating = models.DecimalField(max_digits=3, decimal_places=2, default=0)
     review_count = models.PositiveIntegerField(default=0)
     service_radius_km = models.PositiveIntegerField(default=15)
+    transport_modes = models.JSONField(default=list, blank=True)
+    identity_document = models.FileField(upload_to='private/provider-documents/', blank=True, max_length=255)
+    identity_document_name = models.CharField(max_length=180, blank=True)
+    identity_document_content_type = models.CharField(max_length=100, blank=True)
+    identity_photo = models.FileField(upload_to='private/provider-documents/', blank=True, max_length=255)
+    identity_photo_name = models.CharField(max_length=180, blank=True)
+    identity_photo_content_type = models.CharField(max_length=100, blank=True)
+    driver_license_document = models.FileField(upload_to='private/provider-documents/', blank=True, max_length=255)
+    driver_license_document_name = models.CharField(max_length=180, blank=True)
+    driver_license_document_content_type = models.CharField(max_length=100, blank=True)
+    motorcycle_document = models.FileField(upload_to='private/provider-documents/', blank=True, max_length=255)
+    motorcycle_document_name = models.CharField(max_length=180, blank=True)
+    motorcycle_document_content_type = models.CharField(max_length=100, blank=True)
+    car_document = models.FileField(upload_to='private/provider-documents/', blank=True, max_length=255)
+    car_document_name = models.CharField(max_length=180, blank=True)
+    car_document_content_type = models.CharField(max_length=100, blank=True)
 
 class EnterpriseProfile(TimeStampedModel):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='enterprise_profile')
@@ -192,7 +208,7 @@ class AdminRecord(TimeStampedModel):
 
     class Meta:
         ordering = ['-created_at']
-        indexes = [models.Index(fields=['record_type', 'created_at'])]
+        indexes = [models.Index(fields=['record_type', 'created_at'], name='core_adminr_record__d90013_idx')]
 
 def generate_mobile_money_reference():
     return f'SYL-{uuid.uuid4().hex[:12].upper()}'

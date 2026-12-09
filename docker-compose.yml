@@ -16,6 +16,8 @@ services:
 
   data-service:
     build: ./services/data-service
+    volumes:
+      - provider_private_media:/app/media
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-homeserve}
       POSTGRES_USER: ${POSTGRES_USER:-homeserve}
@@ -88,3 +90,4 @@ services:
 
 volumes:
   postgres_data:
+  provider_private_media:
