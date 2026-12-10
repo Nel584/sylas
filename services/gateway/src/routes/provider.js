@@ -21,12 +21,20 @@ const allowedExtensions = {
 const profileInput = z.object({
   full_name: z.string().trim().min(2).max(120),
   phone: z.string().regex(/^\+[1-9]\d{7,14}$/),
-  transport_modes: z.array(z.enum(['motorcycle', 'car'])).min(1).max(2),
+  transport_modes: z.array(z.enum(['motorcycle', 'car', 'bicycle'])).min(1).max(3),
+  vehicle_make_model: z.string().trim().max(140).optional(),
+  vehicle_registration: z.string().trim().max(80).optional(),
 }).strict().superRefine((value, context) => {
   if (new Set(value.transport_modes).size !== value.transport_modes.length) {
     context.addIssue({ code: 'custom', path: ['transport_modes'], message: 'Chaque véhicule ne peut être sélectionné qu’une fois.' });
   }
 });
+
+const locationInput = z.object({
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180),
+  accuracy_m: z.number().int().nonnegative().max(100000).nullable().optional(),
+}).strict();
 
 const safeDocumentName = (value) => value
   .replace(/\\/g, '/')
@@ -59,6 +67,17 @@ router.patch('/profile', async (req, res, next) => {
   try {
     const body = profileInput.parse(req.body);
     const { data } = await dataService.patch(`/provider-profiles/${req.user.sub}/`, body);
+    return res.json(data);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/location', async (req, res, next) => {
+  try {
+    const body = locationInput.parse(req.body);
+    const { data } = await dataService.post(`/provider-profiles/${req.user.sub}/location/`, body);
+    req.app.get('io')?.to('role:admin').emit('tracking:location', data);
     return res.json(data);
   } catch (error) {
     return next(error);

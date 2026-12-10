@@ -1,5 +1,5 @@
-import { ArrowRight, BadgeCheck, Bike, CalendarDays, Car, Check, Clock3, DollarSign, LifeBuoy, MapPin, PackageCheck, Plus, Save, Search, Settings, ShieldCheck, Star, Upload, UserRound, X } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { ArrowRight, BadgeCheck, Bike, CalendarDays, Car, Check, Clock3, DollarSign, LifeBuoy, LocateFixed, MapPin, PackageCheck, Plus, Save, Search, Settings, ShieldCheck, Star, Upload, UserRound, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import BrandName from '../components/BrandName';
 import StatusBadge from '../components/StatusBadge';
@@ -7,7 +7,7 @@ import { apiRequest, mapCourierProfile, mapWithdrawalRequest } from '../lib/api'
 import { useApp } from '../lib/useApp';
 import { supportEmail } from '../lib/contactInfo';
 import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
-import type { Appointment, AppointmentStatus, CourierDocumentKind, CourierProfile, CourierTransport, WithdrawalRequest } from '../lib/types';
+import type { Appointment, AppointmentStatus, CourierDocumentKind, CourierProfile, CourierTransport, DriverLocation, WithdrawalRequest } from '../lib/types';
 
 const emptyService = {
   category: 'cleaning',
@@ -54,6 +54,11 @@ export default function ProviderPage() {
   const [withdrawalAmount, setWithdrawalAmount] = useState('');
   const [withdrawalPhone, setWithdrawalPhone] = useState(user?.phone ?? '');
   const [savingWithdrawal, setSavingWithdrawal] = useState(false);
+  const [gpsSharing, setGpsSharing] = useState(false);
+  const [gpsLocation, setGpsLocation] = useState<DriverLocation | null>(null);
+  const [gpsError, setGpsError] = useState('');
+  const gpsWatchIdRef = useRef<number | null>(null);
+  const lastGpsSentAtRef = useRef(0);
   const userId = user?.id;
   const userPhone = user?.phone;
 
@@ -90,7 +95,81 @@ export default function ProviderPage() {
     return () => { active = false; };
   }, [userId, withdrawalReloadKey]);
 
+  useEffect(() => {
+    if (!userId) return undefined;
+    let active = true;
+    apiRequest<Record<string, unknown>>('/provider/profile')
+      .then((raw) => {
+        if (!active) return;
+        const mapped = mapCourierProfile(raw);
+        if (mapped.location) setGpsLocation(mapped.location);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      if (gpsWatchIdRef.current !== null && 'geolocation' in navigator) {
+        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+        gpsWatchIdRef.current = null;
+      }
+    };
+  }, [userId]);
+
   if (!user) return null;
+
+  const stopGpsSharing = () => {
+    if (gpsWatchIdRef.current !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+      gpsWatchIdRef.current = null;
+    }
+    setGpsSharing(false);
+  };
+
+  const toggleGpsSharing = () => {
+    if (gpsSharing) {
+      stopGpsSharing();
+      return;
+    }
+    if (!('geolocation' in navigator)) {
+      setGpsError('La géolocalisation n’est pas prise en charge par ce navigateur.');
+      return;
+    }
+    setGpsError('');
+    setGpsSharing(true);
+    gpsWatchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const nowMs = Date.now();
+        if (nowMs - lastGpsSentAtRef.current < 5000) return;
+        lastGpsSentAtRef.current = nowMs;
+        const latitude = Number(position.coords.latitude.toFixed(6));
+        const longitude = Number(position.coords.longitude.toFixed(6));
+        const accuracyM = Number.isFinite(position.coords.accuracy) ? Math.round(position.coords.accuracy) : null;
+        void apiRequest<Record<string, unknown>>('/provider/location', {
+          method: 'POST',
+          body: JSON.stringify({ latitude, longitude, accuracy_m: accuracyM }),
+        })
+          .then((saved) => {
+            setGpsLocation({
+              latitude: Number(saved.latitude ?? latitude),
+              longitude: Number(saved.longitude ?? longitude),
+              accuracyM: saved.accuracy_m == null ? accuracyM : Number(saved.accuracy_m),
+              updatedAt: String(saved.updated_at ?? new Date().toISOString()),
+            });
+          })
+          .catch((reason) => {
+            setGpsError(reason instanceof Error ? reason.message : 'Impossible de transmettre la position GPS.');
+          });
+      },
+      (geoError) => {
+        setGpsError(
+          geoError.code === geoError.PERMISSION_DENIED
+            ? 'Autorisation GPS refusée par le navigateur.'
+            : 'Position GPS indisponible pour le moment.',
+        );
+        stopGpsSharing();
+      },
+      { enableHighAccuracy: true, maximumAge: 10_000, timeout: 15_000 },
+    );
+  };
 
   const pendingJobs = appointments.filter((item) => item.status === 'pending');
   const activeJobs = appointments.filter((item) => activeStatuses.includes(item.status));
@@ -207,7 +286,15 @@ export default function ProviderPage() {
               <section className="panel provider-location-card">
                 <PanelTitle icon={MapPin} title="Ma position" />
                 <div className="provider-location-map"><span><MapPin size={20} /></span><strong>{user.city || 'Ville non renseignée'}</strong></div>
-                <small>Ville indiquée dans les informations de votre compte · position GPS non activée</small>
+                <small>
+                  {gpsLocation
+                    ? `Position GPS réelle : ${gpsLocation.latitude.toFixed(5)}, ${gpsLocation.longitude.toFixed(5)} · mise à jour ${new Date(gpsLocation.updatedAt).toLocaleTimeString('fr-FR', { timeZone: 'Africa/Porto-Novo', hour: '2-digit', minute: '2-digit' })}`
+                    : 'Ville indiquée dans les informations de votre compte · position GPS non activée'}
+                </small>
+                <button type="button" className={`button ${gpsSharing ? 'danger' : 'secondary'} small provider-gps-toggle`} onClick={toggleGpsSharing}>
+                  <LocateFixed size={15} /> {gpsSharing ? 'Arrêter le partage GPS' : 'Partager ma position GPS réelle'}
+                </button>
+                {gpsError && <small className="provider-gps-error" role="alert">{gpsError}</small>}
               </section>
               <section className="panel provider-list-panel">
                 <PanelTitle icon={PackageCheck} title="Livraison en cours" action="/app/provider/livraisons" actionLabel="Voir mes livraisons" />

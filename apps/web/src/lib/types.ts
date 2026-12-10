@@ -4,7 +4,8 @@ export type WithdrawalStatus = 'pending' | 'paid' | 'rejected';
 export type MobileMoneyOperator = 'mtn' | 'moov' | 'celtiis';
 export type MobileMoneyPaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
 export type PackageType = 'document' | 'small' | 'medium' | 'large';
-export type CourierTransport = 'motorcycle' | 'car';
+export type CourierTransport = 'motorcycle' | 'car' | 'bicycle';
+export type VehicleVerificationStatus = 'unverified' | 'verified' | 'incomplete';
 export type CourierDocumentKind = 'identity_document' | 'identity_photo' | 'driver_license_document' | 'motorcycle_document' | 'car_document';
 
 export interface CourierDocument {
@@ -12,11 +13,62 @@ export interface CourierDocument {
   fileName: string;
 }
 
+export interface GeoCoordinates {
+  latitude: number;
+  longitude: number;
+}
+
+export interface DriverLocation extends GeoCoordinates {
+  accuracyM: number | null;
+  updatedAt: string;
+}
+
+export interface DeliveryRoutePoint extends GeoCoordinates {
+  accuracyM: number | null;
+  recordedAt: string;
+}
+
+export interface VehicleSummary {
+  transportModes: CourierTransport[];
+  vehicleType: string;
+  makeModel: string;
+  registration: string;
+  verificationStatus: VehicleVerificationStatus;
+  verifiedAt: string | null;
+  verificationNote: string;
+  hasVehicleDocument: boolean;
+  hasDriverLicense: boolean;
+  vehicleState: string;
+}
+
+export interface DeliveryRating {
+  id: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+}
+
+export interface DeliveryIncident {
+  id: string;
+  title: string;
+  kind: string;
+  startedAt: string;
+  endedAt: string;
+  vehicle: string;
+  consequence: string;
+  solution: string;
+  cause: string;
+}
+
 export interface CourierProfile {
   fullName: string;
   phone: string;
   transportModes: CourierTransport[];
   documents: Record<CourierDocumentKind, CourierDocument>;
+  location?: DriverLocation | null;
+  vehicleMakeModel?: string;
+  vehicleRegistration?: string;
+  vehicleVerificationStatus?: VehicleVerificationStatus;
 }
 
 export interface User {
@@ -82,9 +134,13 @@ export interface Appointment {
   serviceDurationMinutes: number;
   providerId: string;
   provider: string;
+  providerFullName: string;
+  providerPhone: string | null;
+  providerHasPhoto: boolean;
   customerId: string;
   customer: string;
   customerEmail: string;
+  customerPhone: string | null;
   providerEmail: string;
   date: string;
   time: string;
@@ -108,6 +164,13 @@ export interface Appointment {
   actualEndAt: string | null;
   assignedVehicle: string;
   isLate: boolean | null;
+  driverLocation: DriverLocation | null;
+  pickupCoordinates: GeoCoordinates | null;
+  destinationCoordinates: GeoCoordinates | null;
+  routePoints: DeliveryRoutePoint[];
+  vehicleSummary: VehicleSummary | null;
+  customerRating: DeliveryRating | null;
+  incidents: DeliveryIncident[];
   payment: { amount: number; status: MobileMoneyPaymentStatus; reference: string; createdAt: string } | null;
   statusHistory: Array<{ id: string; status: AppointmentStatus; changedAt: string; changedByName: string; note: string }>;
 }
@@ -167,13 +230,32 @@ export interface AdminUser {
   createdAt: string;
 }
 
+export interface AdminDriverRatingItem {
+  id: string;
+  appointmentId: string;
+  rating: number;
+  comment: string;
+  customerName: string;
+  createdAt: string;
+}
+
 export interface AdminAssignedDriver {
   id: string;
   name: string;
   phone: string | null;
   city: string;
+  hasPhoto: boolean;
+  transportModes: CourierTransport[];
+  vehicleMakeModel: string;
+  vehicleRegistration: string;
+  vehicleVerificationStatus: VehicleVerificationStatus;
+  vehicleVerifiedAt: string | null;
+  vehicleVerificationNote: string;
+  hasVehicleDocument: boolean;
+  hasDriverLicense: boolean;
   rating: number | null;
   reviewCount: number;
+  ratings: AdminDriverRatingItem[];
   deliveries: Appointment[];
 }
 
@@ -188,6 +270,22 @@ export interface AdminServiceOnlyDriver {
 export interface AdminDriverAssignments {
   assignedDrivers: AdminAssignedDriver[];
   serviceOnlyDrivers: AdminServiceOnlyDriver[];
+}
+
+export interface AdminTrackingDriver {
+  id: string;
+  name: string;
+  businessName: string;
+  phone: string | null;
+  city: string;
+  transportModes: CourierTransport[];
+  location: DriverLocation | null;
+}
+
+export interface AdminTrackingOverview {
+  deliveries: Appointment[];
+  drivers: AdminTrackingDriver[];
+  records: AdminRecord[];
 }
 
 export type AdminRecordType = 'incident' | 'expense' | 'complaint' | 'vehicle' | 'vehicle_maintenance' | 'absence' | 'compensation' | 'churn' | 'corrective_action' | 'invoice_payment' | 'rating';

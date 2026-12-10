@@ -211,4 +211,26 @@ router.patch('/:id/status', async (req, res, next) => {
   }
 });
 
+router.post('/:id/rating', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    if (!['customer', 'enterprise'].includes(req.user.role)) {
+      return res.status(403).json({ message: 'Seuls les clients et entreprises peuvent évaluer un livreur.' });
+    }
+    const body = z.object({
+      rating: z.coerce.number().int().min(1, 'La note doit être comprise entre 1 et 5.').max(5, 'La note doit être comprise entre 1 et 5.'),
+      comment: z.string().trim().max(1000).optional().default(''),
+    }).parse(req.body);
+
+    const { data } = await dataService.post(`/appointments/${id}/rating/`, {
+      customer_id: req.user.sub,
+      rating: body.rating,
+      comment: body.comment,
+    });
+    return res.status(201).json(data);
+  } catch (error) {
+    return next(error);
+  }
+});
+
 export default router;

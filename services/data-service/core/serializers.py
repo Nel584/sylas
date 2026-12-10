@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
 import re
-from .models import AdminRecord, Appointment, AppointmentStatusHistory, Category, EnterpriseProfile, MobileMoneyPayment, Notification, ProviderProfile, Service, User, WithdrawalRequest
+from .models import AdminRecord, Appointment, AppointmentStatusHistory, Category, DeliveryLocationPoint, DeliveryRating, EnterpriseProfile, MobileMoneyPayment, Notification, ProviderProfile, Service, User, WithdrawalRequest
 
 
 class ProviderProfileSerializer(serializers.ModelSerializer):
@@ -19,15 +19,36 @@ class ProviderProfileInput(serializers.Serializer):
     full_name = serializers.CharField(max_length=120, min_length=2, trim_whitespace=True)
     phone = serializers.RegexField(r'^\+[1-9]\d{7,14}$')
     transport_modes = serializers.ListField(
-        child=serializers.ChoiceField(choices=['motorcycle', 'car']),
+        child=serializers.ChoiceField(choices=['motorcycle', 'car', 'bicycle']),
         min_length=1,
-        max_length=2,
+        max_length=3,
     )
+    vehicle_make_model = serializers.CharField(max_length=140, allow_blank=True, required=False)
+    vehicle_registration = serializers.CharField(max_length=80, allow_blank=True, required=False)
 
     def validate_transport_modes(self, value):
         if len(set(value)) != len(value):
             raise serializers.ValidationError('Chaque moyen de déplacement ne peut être sélectionné qu’une fois.')
         return value
+
+
+class DeliveryRatingInput(serializers.Serializer):
+    customer_id = serializers.UUIDField()
+    rating = serializers.IntegerField(min_value=1, max_value=5)
+    comment = serializers.CharField(max_length=1000, allow_blank=True, required=False, default='')
+
+
+class AdminVehicleVerificationInput(serializers.Serializer):
+    status = serializers.ChoiceField(choices=['unverified', 'verified', 'incomplete'])
+    vehicle_make_model = serializers.CharField(max_length=140, allow_blank=True, required=False)
+    vehicle_registration = serializers.CharField(max_length=80, allow_blank=True, required=False)
+    note = serializers.CharField(max_length=300, allow_blank=True, required=False, default='')
+
+
+class ProviderLocationInput(serializers.Serializer):
+    latitude = serializers.DecimalField(max_digits=9, decimal_places=6, min_value=Decimal('-90'), max_value=Decimal('90'))
+    longitude = serializers.DecimalField(max_digits=9, decimal_places=6, min_value=Decimal('-180'), max_value=Decimal('180'))
+    accuracy_m = serializers.IntegerField(min_value=0, max_value=100000, required=False, allow_null=True)
 
 class EnterpriseProfileSerializer(serializers.ModelSerializer):
     class Meta:
@@ -190,8 +211,19 @@ class AppointmentSerializer(serializers.ModelSerializer):
     service_duration_minutes = serializers.IntegerField(source='service.duration_minutes', read_only=True)
     customer_name = serializers.CharField(source='customer.name', read_only=True)
     customer_email = serializers.EmailField(source='customer.email', read_only=True)
+    customer_phone = serializers.CharField(source='customer.phone', read_only=True, allow_null=True)
     provider_email = serializers.EmailField(source='provider.email', read_only=True)
+    provider_full_name = serializers.CharField(source='provider.name', read_only=True)
+    provider_phone = serializers.CharField(source='provider.phone', read_only=True, allow_null=True)
     provider_name = serializers.SerializerMethodField()
+    provider_has_photo = serializers.SerializerMethodField()
+    vehicle_summary = serializers.SerializerMethodField()
+    customer_rating = serializers.SerializerMethodField()
+    incidents = serializers.SerializerMethodField()
+    driver_location = serializers.SerializerMethodField()
+    pickup_coordinates = serializers.SerializerMethodField()
+    destination_coordinates = serializers.SerializerMethodField()
+    route_points = serializers.SerializerMethodField()
     service_id = serializers.PrimaryKeyRelatedField(source='service', queryset=Service.objects.filter(is_active=True))
     customer_id = serializers.PrimaryKeyRelatedField(source='customer', queryset=User.objects.filter(role__in=['customer', 'enterprise'], is_active=True))
     provider_id = serializers.PrimaryKeyRelatedField(source='provider', queryset=User.objects.filter(role='provider', is_active=True))
@@ -201,14 +233,25 @@ class AppointmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Appointment
         fields = [
-            'id', 'service_id', 'service_title', 'service_duration_minutes', 'customer_id', 'customer_name', 'customer_email',
-            'provider_id', 'provider_name', 'provider_email', 'date', 'time', 'address', 'notes',
+            'id', 'service_id', 'service_title', 'service_duration_minutes', 'customer_id', 'customer_name', 'customer_email', 'customer_phone',
+            'provider_id', 'provider_name', 'provider_full_name', 'provider_email', 'provider_phone', 'provider_has_photo',
+            'date', 'time', 'address', 'notes',
             'pickup_contact_name', 'pickup_contact_phone', 'pickup_city', 'pickup_district', 'pickup_address',
+            'pickup_latitude', 'pickup_longitude', 'pickup_coordinates',
             'recipient_name', 'recipient_phone', 'destination_city', 'destination_district',
-            'destination_address', 'package_type', 'status', 'amount', 'payment_operator',
-            'payment_phone', 'payment', 'status_history', 'actual_start_at', 'actual_end_at', 'assigned_vehicle', 'is_late', 'created_at', 'updated_at',
+            'destination_address', 'destination_latitude', 'destination_longitude', 'destination_coordinates',
+            'package_type', 'status', 'amount', 'payment_operator',
+            'payment_phone', 'payment', 'status_history', 'driver_location', 'route_points',
+            'vehicle_summary', 'customer_rating', 'incidents',
+            'actual_start_at', 'actual_end_at', 'assigned_vehicle', 'is_late', 'created_at', 'updated_at',
         ]
         read_only_fields = ['amount', 'created_at', 'updated_at']
+        extra_kwargs = {
+            'pickup_latitude': {'write_only': True, 'required': False, 'allow_null': True},
+            'pickup_longitude': {'write_only': True, 'required': False, 'allow_null': True},
+            'destination_latitude': {'write_only': True, 'required': False, 'allow_null': True},
+            'destination_longitude': {'write_only': True, 'required': False, 'allow_null': True},
+        }
 
     def get_payment(self, obj):
         try:
@@ -235,6 +278,121 @@ class AppointmentSerializer(serializers.ModelSerializer):
             return obj.provider.provider_profile.business_name
         except ProviderProfile.DoesNotExist:
             return obj.provider.name
+
+    def get_provider_has_photo(self, obj):
+        try:
+            return bool(obj.provider.provider_profile.identity_photo)
+        except ProviderProfile.DoesNotExist:
+            return False
+
+    def _vehicle_records_map(self):
+        cache = self.context.get('vehicle_records_by_reg')
+        if cache is not None:
+            return cache
+        records = AdminRecord.objects.filter(record_type='vehicle').order_by('-created_at')
+        mapping = {}
+        for record in records:
+            reg = str((record.data or {}).get('registration', '')).strip().upper()
+            if reg and reg not in mapping:
+                mapping[reg] = record
+        self.context['vehicle_records_by_reg'] = mapping
+        return mapping
+
+    def get_vehicle_summary(self, obj):
+        try:
+            profile = obj.provider.provider_profile
+        except ProviderProfile.DoesNotExist:
+            profile = None
+        transport_modes = list(profile.transport_modes) if profile and profile.transport_modes else []
+        registration = (obj.assigned_vehicle or '').strip()
+        if not registration and profile and profile.vehicle_registration:
+            registration = profile.vehicle_registration.strip()
+
+        matched_record = self._vehicle_records_map().get(registration.upper()) if registration else None
+        record_data = (matched_record.data or {}) if matched_record else {}
+        make_model = str(record_data.get('make_model', '')).strip() or (profile.vehicle_make_model.strip() if profile else '')
+
+        vehicle_type = transport_modes[0] if len(transport_modes) == 1 else (transport_modes[0] if transport_modes else '')
+        has_vehicle_document = bool(profile and (profile.motorcycle_document or profile.car_document))
+        has_driver_license = bool(profile and profile.driver_license_document)
+        verification_status = profile.vehicle_verification_status if profile else 'unverified'
+
+        return {
+            'transport_modes': transport_modes,
+            'vehicle_type': vehicle_type,
+            'make_model': make_model,
+            'registration': registration,
+            'verification_status': verification_status,
+            'verified_at': profile.vehicle_verified_at.isoformat() if profile and profile.vehicle_verified_at else None,
+            'verification_note': profile.vehicle_verification_note if profile else '',
+            'has_vehicle_document': has_vehicle_document,
+            'has_driver_license': has_driver_license,
+            'vehicle_state': str(record_data.get('state', '')).strip(),
+        }
+
+    def get_customer_rating(self, obj):
+        try:
+            rating = obj.customer_rating
+        except DeliveryRating.DoesNotExist:
+            return None
+        return {
+            'id': str(rating.id),
+            'rating': rating.rating,
+            'comment': rating.comment,
+            'created_at': rating.created_at.isoformat(),
+        }
+
+    def get_incidents(self, obj):
+        records = [record for record in obj.admin_records.all() if record.record_type == 'incident']
+        return [
+            {
+                'id': str(record.id),
+                'title': record.title,
+                'kind': str((record.data or {}).get('kind', '')),
+                'started_at': str((record.data or {}).get('started_at', '')),
+                'ended_at': str((record.data or {}).get('ended_at', '')),
+                'vehicle': str((record.data or {}).get('vehicle', '')),
+                'consequence': str((record.data or {}).get('consequence', '')),
+                'solution': str((record.data or {}).get('solution', '')),
+                'cause': str((record.data or {}).get('cause', '')),
+            }
+            for record in records
+        ]
+
+    def get_driver_location(self, obj):
+        try:
+            profile = obj.provider.provider_profile
+        except ProviderProfile.DoesNotExist:
+            return None
+        if profile.last_latitude is None or profile.last_longitude is None or profile.last_location_updated_at is None:
+            return None
+        return {
+            'latitude': float(profile.last_latitude),
+            'longitude': float(profile.last_longitude),
+            'accuracy_m': profile.last_location_accuracy_m,
+            'updated_at': profile.last_location_updated_at.isoformat(),
+        }
+
+    def get_pickup_coordinates(self, obj):
+        if obj.pickup_latitude is None or obj.pickup_longitude is None:
+            return None
+        return {'latitude': float(obj.pickup_latitude), 'longitude': float(obj.pickup_longitude)}
+
+    def get_destination_coordinates(self, obj):
+        if obj.destination_latitude is None or obj.destination_longitude is None:
+            return None
+        return {'latitude': float(obj.destination_latitude), 'longitude': float(obj.destination_longitude)}
+
+    def get_route_points(self, obj):
+        return [
+            {
+                'latitude': float(point.latitude),
+                'longitude': float(point.longitude),
+                'accuracy_m': point.accuracy_m,
+                'recorded_at': point.recorded_at.isoformat(),
+            }
+            for point in obj.location_points.all()
+        ]
 
     def validate(self, attrs):
         if bool(attrs.get('payment_operator')) != bool(attrs.get('payment_phone')):
@@ -315,9 +473,10 @@ class AppointmentSerializer(serializers.ModelSerializer):
         for field in (
             'service', 'customer', 'provider', 'date', 'time', 'address', 'notes', 'amount',
             'pickup_contact_name', 'pickup_contact_phone', 'pickup_city', 'pickup_district',
-            'pickup_address', 'recipient_name', 'recipient_phone', 'destination_city',
-            'destination_district', 'destination_address', 'package_type',
-            'payment_operator', 'payment_phone',
+            'pickup_address', 'pickup_latitude', 'pickup_longitude',
+            'recipient_name', 'recipient_phone', 'destination_city',
+            'destination_district', 'destination_address', 'destination_latitude', 'destination_longitude',
+            'package_type', 'payment_operator', 'payment_phone',
         ):
             validated_data.pop(field, None)
         previous_status = instance.status

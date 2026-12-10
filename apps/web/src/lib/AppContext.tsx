@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { io } from 'socket.io-client';
-import type { Analytics, Appointment, AppointmentStatus, Category, MobileMoneyPayment, Notification, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, Service, User } from './types';
 import { apiRequest, mapAnalytics, mapAppointment, mapCategory, mapMobileMoneyPayment, mapService, mapUser } from './api';
 import { AppContext } from './appContextState';
 import type { RegistrationInput } from './appContextState';
@@ -57,6 +57,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [latestDriverLocation, setLatestDriverLocation] = useState<(DriverLocation & { providerId: string; activeAppointmentIds: string[] }) | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -150,6 +151,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
         time: 'À l’instant',
         read: false,
       }, ...current]);
+    });
+    socket.on('tracking:location', (payload: Record<string, unknown>) => {
+      const latitude = Number(payload.latitude);
+      const longitude = Number(payload.longitude);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !payload.provider_id) return;
+      const locationUpdate = {
+        providerId: String(payload.provider_id),
+        latitude,
+        longitude,
+        accuracyM: payload.accuracy_m == null ? null : Number(payload.accuracy_m),
+        updatedAt: String(payload.updated_at ?? new Date().toISOString()),
+        activeAppointmentIds: Array.isArray(payload.active_appointment_ids)
+          ? payload.active_appointment_ids.map(String)
+          : [],
+      };
+      setLatestDriverLocation(locationUpdate);
+      setAppointments((current) => current.map((item) => item.providerId === locationUpdate.providerId
+        ? {
+            ...item,
+            driverLocation: {
+              latitude: locationUpdate.latitude,
+              longitude: locationUpdate.longitude,
+              accuracyM: locationUpdate.accuracyM,
+              updatedAt: locationUpdate.updatedAt,
+            },
+            routePoints: item.status === 'in_progress'
+              ? [...item.routePoints, {
+                  latitude: locationUpdate.latitude,
+                  longitude: locationUpdate.longitude,
+                  accuracyM: locationUpdate.accuracyM,
+                  recordedAt: locationUpdate.updatedAt,
+                }]
+              : item.routePoints,
+          }
+        : item));
     });
     return () => { socket.disconnect(); };
   }, [user]);
@@ -265,6 +301,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return updated;
   };
 
+  const rateAppointment = async (id: string, rating: number, comment: string): Promise<DeliveryRating> => {
+    const raw = await apiRequest<Record<string, unknown>>(`/appointments/${id}/rating`, {
+      method: 'POST',
+      body: JSON.stringify({ rating, comment }),
+    });
+    const saved: DeliveryRating = {
+      id: String(raw.id),
+      rating: Number(raw.rating),
+      comment: String(raw.comment ?? ''),
+      createdAt: String(raw.created_at ?? new Date().toISOString()),
+    };
+    setAppointments((current) => current.map((item) => item.id === id ? { ...item, customerRating: saved } : item));
+    showToast('Merci ! Votre évaluation a bien été enregistrée.');
+    return saved;
+  };
+
   const createAdminDelivery = async (input: AdminDeliveryInput) => {
     const raw = await apiRequest<Record<string, unknown>>('/admin/appointments', {
       method: 'POST',
@@ -308,6 +360,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     analytics,
     selectedService,
     toast,
+    latestDriverLocation,
     login,
     register,
     logout,
@@ -317,6 +370,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     closeBooking: () => setSelectedService(null),
     bookService,
     updateAppointment,
+    rateAppointment,
     createAdminDelivery,
     createService,
     showToast,

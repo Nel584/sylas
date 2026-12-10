@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { Analytics, Appointment, AppointmentStatus, Category, MobileMoneyPayment, Notification, PackageType, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, PackageType, Service, User } from './types';
 
 interface BookingInput {
   service: Service;
@@ -60,6 +60,7 @@ export interface AppContextValue {
   analytics: Analytics | null;
   selectedService: Service | null;
   toast: string | null;
+  latestDriverLocation: (DriverLocation & { providerId: string; activeAppointmentIds: string[] }) | null;
   login: (input: { email: string; password: string }) => Promise<User>;
   register: (input: RegistrationInput) => Promise<User>;
   logout: () => void;
@@ -69,6 +70,7 @@ export interface AppContextValue {
   closeBooking: () => void;
   bookService: (input: BookingInput) => Promise<Appointment>;
   updateAppointment: (id: string, status: AppointmentStatus) => Promise<Appointment>;
+  rateAppointment: (id: string, rating: number, comment: string) => Promise<DeliveryRating>;
   createAdminDelivery: (input: AdminDeliveryInput) => Promise<Appointment>;
   createService: (input: ServiceInput) => Promise<Service>;
   showToast: (message: string) => void;

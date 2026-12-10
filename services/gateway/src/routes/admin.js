@@ -93,6 +93,48 @@ router.get('/drivers', async (_req, res, next) => {
   }
 });
 
+router.patch('/drivers/:id/vehicle-verification', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const body = z.object({
+      status: z.enum(['unverified', 'verified', 'incomplete']),
+      vehicle_make_model: z.string().trim().max(140).optional(),
+      vehicle_registration: z.string().trim().max(80).optional(),
+      note: z.string().trim().max(300).optional().default(''),
+    }).parse(req.body);
+    const { data } = await dataService.patch(`/admin/drivers/${id}/vehicle-verification/`, body);
+    return res.json(data);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get('/drivers/:id/photo', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const { data, headers } = await dataService.get(`/admin/drivers/${id}/photo/`, {
+      responseType: 'arraybuffer',
+      timeout: 15_000,
+    });
+    res.setHeader('Content-Type', headers['content-type'] ?? 'application/octet-stream');
+    res.setHeader('Content-Disposition', headers['content-disposition'] ?? 'inline');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(Buffer.from(data));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get('/tracking', async (_req, res, next) => {
+  try {
+    const { data } = await dataService.get('/admin/tracking/');
+    return res.json(data);
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.patch('/users/:id/status', async (req, res, next) => {
   try {
     const id = z.string().uuid().parse(req.params.id);
