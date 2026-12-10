@@ -1,6 +1,7 @@
 import uuid
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 class TimeStampedModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
@@ -66,6 +67,11 @@ class Category(TimeStampedModel):
         return self.name
 
 class ProviderProfile(TimeStampedModel):
+    VEHICLE_VERIFICATION_CHOICES = [
+        ('unverified', 'Non vérifié'),
+        ('verified', 'Vérifié'),
+        ('incomplete', 'À compléter'),
+    ]
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='provider_profile')
     business_name = models.CharField(max_length=140)
     bio = models.TextField(blank=True)
@@ -74,6 +80,11 @@ class ProviderProfile(TimeStampedModel):
     review_count = models.PositiveIntegerField(default=0)
     service_radius_km = models.PositiveIntegerField(default=15)
     transport_modes = models.JSONField(default=list, blank=True)
+    vehicle_make_model = models.CharField(max_length=140, blank=True)
+    vehicle_registration = models.CharField(max_length=80, blank=True)
+    vehicle_verification_status = models.CharField(max_length=20, choices=VEHICLE_VERIFICATION_CHOICES, default='unverified')
+    vehicle_verified_at = models.DateTimeField(null=True, blank=True)
+    vehicle_verification_note = models.CharField(max_length=300, blank=True)
     identity_document = models.FileField(upload_to='private/provider-documents/', blank=True, max_length=255)
     identity_document_name = models.CharField(max_length=180, blank=True)
     identity_document_content_type = models.CharField(max_length=100, blank=True)
@@ -89,6 +100,10 @@ class ProviderProfile(TimeStampedModel):
     car_document = models.FileField(upload_to='private/provider-documents/', blank=True, max_length=255)
     car_document_name = models.CharField(max_length=180, blank=True)
     car_document_content_type = models.CharField(max_length=100, blank=True)
+    last_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    last_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    last_location_accuracy_m = models.PositiveIntegerField(null=True, blank=True)
+    last_location_updated_at = models.DateTimeField(null=True, blank=True)
 
 class EnterpriseProfile(TimeStampedModel):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='enterprise_profile')
@@ -162,11 +177,15 @@ class Appointment(TimeStampedModel):
     pickup_city = models.CharField(max_length=100, blank=True)
     pickup_district = models.CharField(max_length=120, blank=True)
     pickup_address = models.CharField(max_length=500, blank=True)
+    pickup_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    pickup_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     recipient_name = models.CharField(max_length=120, blank=True)
     recipient_phone = models.CharField(max_length=20, blank=True)
     destination_city = models.CharField(max_length=100, blank=True)
     destination_district = models.CharField(max_length=120, blank=True)
     destination_address = models.CharField(max_length=500, blank=True)
+    destination_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    destination_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     package_type = models.CharField(max_length=12, choices=PACKAGE_TYPE_CHOICES, blank=True)
     actual_start_at = models.DateTimeField(null=True, blank=True)
     actual_end_at = models.DateTimeField(null=True, blank=True)
@@ -190,6 +209,31 @@ class AppointmentStatusHistory(models.Model):
 
     class Meta:
         ordering = ['changed_at', 'id']
+
+class DeliveryLocationPoint(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    appointment = models.ForeignKey(Appointment, on_delete=models.CASCADE, related_name='location_points')
+    provider = models.ForeignKey(User, on_delete=models.CASCADE, related_name='delivery_location_points')
+    latitude = models.DecimalField(max_digits=9, decimal_places=6)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    accuracy_m = models.PositiveIntegerField(null=True, blank=True)
+    recorded_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['recorded_at', 'id']
+        indexes = [models.Index(fields=['appointment', 'recorded_at'])]
+
+
+class DeliveryRating(TimeStampedModel):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    appointment = models.OneToOneField(Appointment, on_delete=models.CASCADE, related_name='customer_rating')
+    customer = models.ForeignKey(User, on_delete=models.CASCADE, related_name='given_delivery_ratings')
+    provider = models.ForeignKey(User, on_delete=models.CASCADE, related_name='received_delivery_ratings')
+    rating = models.PositiveSmallIntegerField()
+    comment = models.TextField(max_length=1000, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
 
 class AdminRecord(TimeStampedModel):
     RECORD_TYPES = [

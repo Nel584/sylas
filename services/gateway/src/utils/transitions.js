@@ -17,6 +17,14 @@ const roleTransitions = {
     completed: [],
     cancelled: [],
   },
+  enterprise: {
+    pending: ['cancelled'],
+    confirmed: ['cancelled'],
+    in_progress: [],
+    completion_requested: ['completed'],
+    completed: [],
+    cancelled: [],
+  },
   provider: {
     pending: ['confirmed', 'cancelled'],
     confirmed: ['in_progress', 'cancelled'],

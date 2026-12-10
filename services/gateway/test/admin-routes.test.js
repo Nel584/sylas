@@ -16,10 +16,17 @@ let userDeletions = 0;
 let allUserDeletions = 0;
 let withdrawalReviews = 0;
 let driverListRequests = 0;
+let trackingRequests = 0;
+let locationUpdates = 0;
 const withdrawalScopes = [];
 const driverAssignments = {
   assigned_drivers: [{ id: providerId, name: 'Provider', phone: null, city: 'Cotonou', deliveries: [] }],
   service_only_drivers: [],
+};
+const trackingOverview = {
+  deliveries: [],
+  drivers: [{ id: providerId, name: 'Provider', business_name: 'Provider', phone: null, city: 'Cotonou', transport_modes: ['motorcycle'], location: null }],
+  records: [],
 };
 
 process.env.DATA_SERVICE_URL = 'http://127.0.0.1:0';
@@ -34,6 +41,21 @@ dataApp.get('/internal/admin/users/', (_req, res) => res.json([]));
 dataApp.get('/internal/admin/drivers/', (_req, res) => {
   driverListRequests += 1;
   return res.json(driverAssignments);
+});
+dataApp.get('/internal/admin/tracking/', (_req, res) => {
+  trackingRequests += 1;
+  return res.json(trackingOverview);
+});
+dataApp.post('/internal/provider-profiles/:id/location/', (req, res) => {
+  locationUpdates += 1;
+  return res.json({
+    provider_id: req.params.id,
+    latitude: req.body.latitude,
+    longitude: req.body.longitude,
+    accuracy_m: req.body.accuracy_m ?? null,
+    updated_at: '2026-12-09T16:30:00Z',
+    active_appointment_ids: [],
+  });
 });
 dataApp.patch('/internal/admin/users/:id/status/', (req, res) => {
   statusUpdates += 1;
@@ -61,15 +83,19 @@ const dataServer = dataApp.listen(0, '127.0.0.1');
 await new Promise((resolve) => dataServer.once('listening', resolve));
 process.env.DATA_SERVICE_URL = `http://127.0.0.1:${dataServer.address().port}`;
 
-const [{ default: adminRoutes }, { default: withdrawalRoutes }] = await Promise.all([
+const [{ default: adminRoutes }, { default: providerRoutes }, { default: withdrawalRoutes }, { errorHandler }] = await Promise.all([
   import('../src/routes/admin.js'),
+  import('../src/routes/provider.js'),
   import('../src/routes/withdrawals.js'),
+  import('../src/middleware/errorHandler.js'),
 ]);
 
 const apiApp = express();
 apiApp.use(express.json());
 apiApp.use('/api/admin', adminRoutes);
+apiApp.use('/api/provider', providerRoutes);
 apiApp.use('/api/withdrawals', withdrawalRoutes);
+apiApp.use(errorHandler);
 const apiServer = apiApp.listen(0, '127.0.0.1');
 await new Promise((resolve) => apiServer.once('listening', resolve));
 
@@ -172,4 +198,36 @@ test('providers are scoped to their withdrawals while admins can list all reques
   assert.equal(customerResponse.status, 200);
   assert.deepEqual(await customerResponse.json(), []);
   assert.deepEqual(withdrawalScopes, [providerId, 'all']);
+});
+
+test('only admins can fetch tracking overview and only providers can update GPS location', async () => {
+  const providerTracking = await request('/api/admin/tracking', providerId);
+  assert.equal(providerTracking.status, 403);
+  assert.equal(trackingRequests, 0);
+
+  const adminTracking = await request('/api/admin/tracking', adminId);
+  assert.equal(adminTracking.status, 200);
+  assert.deepEqual(await adminTracking.json(), trackingOverview);
+  assert.equal(trackingRequests, 1);
+
+  const adminPing = await request('/api/provider/location', adminId, {
+    method: 'POST',
+    body: JSON.stringify({ latitude: 6.37, longitude: 2.39 }),
+  });
+  assert.equal(adminPing.status, 403);
+  assert.equal(locationUpdates, 0);
+
+  const invalidPing = await request('/api/provider/location', providerId, {
+    method: 'POST',
+    body: JSON.stringify({ latitude: 120, longitude: 2.39 }),
+  });
+  assert.equal(invalidPing.status, 400);
+  assert.equal(locationUpdates, 0);
+
+  const validPing = await request('/api/provider/location', providerId, {
+    method: 'POST',
+    body: JSON.stringify({ latitude: 6.3703, longitude: 2.3912, accuracy_m: 15 }),
+  });
+  assert.equal(validPing.status, 200);
+  assert.equal(locationUpdates, 1);
 });

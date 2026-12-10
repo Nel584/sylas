@@ -1,4 +1,4 @@
-import type { AdminDriverAssignments, AdminUser, Analytics, Appointment, Category, CourierDocumentKind, CourierProfile, CourierTransport, EnterpriseProfile, MobileMoneyPayment, Service, User, WithdrawalRequest } from './types';
+import type { AdminDriverAssignments, AdminDriverRatingItem, AdminRecord, AdminTrackingDriver, AdminTrackingOverview, AdminUser, Analytics, Appointment, Category, CourierDocumentKind, CourierProfile, CourierTransport, DeliveryIncident, DeliveryRating, DeliveryRoutePoint, DriverLocation, EnterpriseProfile, GeoCoordinates, MobileMoneyPayment, Service, User, VehicleSummary, VehicleVerificationStatus, WithdrawalRequest } from './types';
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api';
 const fallbackImage = 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=1200&q=80';
@@ -67,6 +67,30 @@ export function mapEnterpriseProfile(raw: Record<string, unknown>): EnterprisePr
   };
 }
 
+export function mapGeoCoordinates(raw: unknown): GeoCoordinates | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const latitude = Number(row.latitude);
+  const longitude = Number(row.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  return { latitude, longitude };
+}
+
+export function mapDriverLocation(raw: unknown): DriverLocation | null {
+  const coords = mapGeoCoordinates(raw);
+  if (!coords) return null;
+  const row = raw as Record<string, unknown>;
+  return {
+    ...coords,
+    accuracyM: row.accuracy_m == null ? null : Number(row.accuracy_m),
+    updatedAt: String(row.updated_at ?? ''),
+  };
+}
+
+const parseTransportModes = (raw: unknown): CourierTransport[] => Array.isArray(raw)
+  ? raw.filter((mode): mode is CourierTransport => mode === 'motorcycle' || mode === 'car' || mode === 'bicycle')
+  : [];
+
 export function mapCourierProfile(raw: Record<string, unknown>): CourierProfile {
   const rawDocuments = raw.documents && typeof raw.documents === 'object' && !Array.isArray(raw.documents)
     ? raw.documents as Record<string, unknown>
@@ -78,14 +102,16 @@ export function mapCourierProfile(raw: Record<string, unknown>): CourierProfile 
       : {};
     return [kind, { uploaded: Boolean(value.uploaded), fileName: String(value.file_name ?? '') }];
   })) as CourierProfile['documents'];
-  const transportModes = Array.isArray(raw.transport_modes)
-    ? raw.transport_modes.filter((mode): mode is CourierTransport => mode === 'motorcycle' || mode === 'car')
-    : [];
+  const transportModes = parseTransportModes(raw.transport_modes);
   return {
     fullName: String(raw.full_name ?? ''),
     phone: String(raw.phone ?? ''),
     transportModes,
     documents,
+    location: mapDriverLocation(raw.location),
+    vehicleMakeModel: String(raw.vehicle_make_model ?? ''),
+    vehicleRegistration: String(raw.vehicle_registration ?? ''),
+    vehicleVerificationStatus: (raw.vehicle_verification_status ?? 'unverified') as VehicleVerificationStatus,
   };
 }
 
@@ -181,8 +207,27 @@ export function mapAdminDriverAssignments(raw: Record<string, unknown>): AdminDr
       name: String(driver.name),
       phone: driver.phone ? String(driver.phone) : null,
       city: String(driver.city ?? ''),
+      hasPhoto: Boolean(driver.has_photo),
+      transportModes: parseTransportModes(driver.transport_modes),
+      vehicleMakeModel: String(driver.vehicle_make_model ?? ''),
+      vehicleRegistration: String(driver.vehicle_registration ?? ''),
+      vehicleVerificationStatus: (driver.vehicle_verification_status ?? 'unverified') as VehicleVerificationStatus,
+      vehicleVerifiedAt: driver.vehicle_verified_at ? String(driver.vehicle_verified_at) : null,
+      vehicleVerificationNote: String(driver.vehicle_verification_note ?? ''),
+      hasVehicleDocument: Boolean(driver.has_vehicle_document),
+      hasDriverLicense: Boolean(driver.has_driver_license),
       rating: driver.rating == null || driver.rating === '' ? null : Number(driver.rating),
       reviewCount: Number(driver.review_count ?? 0),
+      ratings: Array.isArray(driver.ratings)
+        ? (driver.ratings as Array<Record<string, unknown>>).map((item): AdminDriverRatingItem => ({
+            id: String(item.id),
+            appointmentId: String(item.appointment_id),
+            rating: Number(item.rating),
+            comment: String(item.comment ?? ''),
+            customerName: String(item.customer_name ?? 'Client'),
+            createdAt: String(item.created_at ?? ''),
+          }))
+        : [],
       deliveries: driver.deliveries.map((delivery) => {
         if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
           throw new Error('Une livraison affectée reçue est invalide.');
@@ -217,9 +262,13 @@ export function mapAppointment(raw: Record<string, unknown>): Appointment {
     serviceDurationMinutes: Number(raw.service_duration_minutes ?? 0),
     providerId: String(raw.provider_id),
     provider: String(raw.provider_name),
+    providerFullName: String(raw.provider_full_name ?? raw.provider_name ?? ''),
+    providerPhone: raw.provider_phone ? String(raw.provider_phone) : null,
+    providerHasPhoto: Boolean(raw.provider_has_photo),
     customerId: String(raw.customer_id),
     customer: String(raw.customer_name),
     customerEmail: String(raw.customer_email ?? ''),
+    customerPhone: raw.customer_phone ? String(raw.customer_phone) : null,
     providerEmail: String(raw.provider_email ?? ''),
     date: String(raw.date),
     time: String(raw.time).slice(0, 5),
@@ -243,6 +292,63 @@ export function mapAppointment(raw: Record<string, unknown>): Appointment {
     actualEndAt: raw.actual_end_at ? String(raw.actual_end_at) : null,
     assignedVehicle: String(raw.assigned_vehicle ?? ''),
     isLate: raw.is_late == null ? null : Boolean(raw.is_late),
+    driverLocation: mapDriverLocation(raw.driver_location),
+    pickupCoordinates: mapGeoCoordinates(raw.pickup_coordinates),
+    destinationCoordinates: mapGeoCoordinates(raw.destination_coordinates),
+    routePoints: Array.isArray(raw.route_points)
+      ? (raw.route_points as Array<Record<string, unknown>>)
+          .map((point): DeliveryRoutePoint | null => {
+            const coords = mapGeoCoordinates(point);
+            if (!coords) return null;
+            return {
+              ...coords,
+              accuracyM: point.accuracy_m == null ? null : Number(point.accuracy_m),
+              recordedAt: String(point.recorded_at ?? ''),
+            };
+          })
+          .filter((point): point is DeliveryRoutePoint => point !== null)
+      : [],
+    vehicleSummary: raw.vehicle_summary && typeof raw.vehicle_summary === 'object' && !Array.isArray(raw.vehicle_summary)
+      ? ((): VehicleSummary => {
+          const vs = raw.vehicle_summary as Record<string, unknown>;
+          return {
+            transportModes: parseTransportModes(vs.transport_modes),
+            vehicleType: String(vs.vehicle_type ?? ''),
+            makeModel: String(vs.make_model ?? ''),
+            registration: String(vs.registration ?? ''),
+            verificationStatus: (vs.verification_status ?? 'unverified') as VehicleVerificationStatus,
+            verifiedAt: vs.verified_at ? String(vs.verified_at) : null,
+            verificationNote: String(vs.verification_note ?? ''),
+            hasVehicleDocument: Boolean(vs.has_vehicle_document),
+            hasDriverLicense: Boolean(vs.has_driver_license),
+            vehicleState: String(vs.vehicle_state ?? ''),
+          };
+        })()
+      : null,
+    customerRating: raw.customer_rating && typeof raw.customer_rating === 'object' && !Array.isArray(raw.customer_rating)
+      ? ((): DeliveryRating => {
+          const cr = raw.customer_rating as Record<string, unknown>;
+          return {
+            id: String(cr.id ?? ''),
+            rating: Number(cr.rating ?? 0),
+            comment: String(cr.comment ?? ''),
+            createdAt: String(cr.created_at ?? ''),
+          };
+        })()
+      : null,
+    incidents: Array.isArray(raw.incidents)
+      ? (raw.incidents as Array<Record<string, unknown>>).map((inc): DeliveryIncident => ({
+          id: String(inc.id ?? ''),
+          title: String(inc.title ?? ''),
+          kind: String(inc.kind ?? ''),
+          startedAt: String(inc.started_at ?? ''),
+          endedAt: String(inc.ended_at ?? ''),
+          vehicle: String(inc.vehicle ?? ''),
+          consequence: String(inc.consequence ?? ''),
+          solution: String(inc.solution ?? ''),
+          cause: String(inc.cause ?? ''),
+        }))
+      : [],
     payment: raw.payment ? {
       amount: Number((raw.payment as Record<string, unknown>).amount ?? 0),
       status: (raw.payment as Record<string, unknown>).status as MobileMoneyPayment['status'],
@@ -281,4 +387,23 @@ export function mapAnalytics(raw: Record<string, unknown>): Analytics {
     grossBookingValue: Number(raw.gross_booking_value ?? 0),
     activeServices: Number(raw.active_services ?? 0),
   };
+}
+
+export function mapAdminTrackingOverview(raw: Record<string, unknown>): AdminTrackingOverview {
+  const deliveries = Array.isArray(raw.deliveries)
+    ? (raw.deliveries as Array<Record<string, unknown>>).map(mapAppointment)
+    : [];
+  const drivers: AdminTrackingDriver[] = Array.isArray(raw.drivers)
+    ? (raw.drivers as Array<Record<string, unknown>>).map((driver) => ({
+        id: String(driver.id),
+        name: String(driver.name ?? ''),
+        businessName: String(driver.business_name ?? driver.name ?? ''),
+        phone: driver.phone ? String(driver.phone) : null,
+        city: String(driver.city ?? ''),
+        transportModes: parseTransportModes(driver.transport_modes),
+        location: mapDriverLocation(driver.location),
+      }))
+    : [];
+  const records = Array.isArray(raw.records) ? (raw.records as AdminRecord[]) : [];
+  return { deliveries, drivers, records };
 }
