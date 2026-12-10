@@ -842,3 +842,70 @@ class AdminDriverAssignmentsTests(TestCase):
     def test_admin_driver_list_requires_internal_service_key(self):
         response = APIClient().get('/internal/admin/drivers/')
         self.assertEqual(response.status_code, 401)
+
+
+class GpsTrackingTests(TestCase):
+    def setUp(self):
+        self.customer = User.objects.create(
+            name='Client Test',
+            email='gps-client@example.com',
+            phone='+2290196000001',
+            password_hash='x',
+            role='customer',
+            city='Cotonou',
+        )
+        self.provider = User.objects.create(
+            name='Livreur GPS',
+            email='gps-driver@example.com',
+            phone='+2290197000002',
+            password_hash='x',
+            role='provider',
+            city='Cotonou',
+        )
+        ProviderProfile.objects.create(user=self.provider, business_name='Livreur GPS')
+        category = Category.objects.create(id='colis-gps', name='Colis GPS')
+        self.service = Service.objects.create(
+            provider=self.provider,
+            category=category,
+            title='Course Cotonou',
+            description='Livraison rapide avec suivi.',
+            city='Cotonou',
+            price=1500,
+        )
+        self.appointment = Appointment.objects.create(
+            service=self.service,
+            customer=self.customer,
+            provider=self.provider,
+            date=date.today() + timedelta(days=1),
+            time=time(10, 0),
+            address='Akpakpa, Cotonou',
+            status='in_progress',
+        )
+
+    def test_admin_tracking_starts_with_null_gps_and_records_real_provider_location(self):
+        client = APIClient()
+        initial = client.get('/internal/admin/tracking/', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+        self.assertEqual(initial.status_code, 200)
+        initial_payload = initial.json()
+        self.assertIsNone(initial_payload['drivers'][0]['location'])
+        self.assertIsNone(initial_payload['deliveries'][0]['driver_location'])
+        self.assertEqual(initial_payload['deliveries'][0]['route_points'], [])
+        self.assertEqual(initial_payload['deliveries'][0]['provider_phone'], '+2290197000002')
+
+        ping = client.post(
+            f'/internal/provider-profiles/{self.provider.id}/location/',
+            {'latitude': 6.370312, 'longitude': 2.391234, 'accuracy_m': 14},
+            format='json',
+            HTTP_X_INTERNAL_KEY='development-internal-key-change-me',
+        )
+        self.assertEqual(ping.status_code, 200)
+        self.assertEqual(ping.json()['active_appointment_ids'], [str(self.appointment.id)])
+
+        updated = client.get('/internal/admin/tracking/', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
+        self.assertEqual(updated.status_code, 200)
+        updated_payload = updated.json()
+        self.assertAlmostEqual(updated_payload['drivers'][0]['location']['latitude'], 6.370312, places=6)
+        self.assertAlmostEqual(updated_payload['drivers'][0]['location']['longitude'], 2.391234, places=6)
+        self.assertEqual(updated_payload['drivers'][0]['location']['accuracy_m'], 14)
+        self.assertEqual(len(updated_payload['deliveries'][0]['route_points']), 1)
+        self.assertAlmostEqual(updated_payload['deliveries'][0]['route_points'][0]['latitude'], 6.370312, places=6)

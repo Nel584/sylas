@@ -19,5 +19,8 @@ io.use(async (socket, next) => {
     return next(new Error('Unauthorized'));
   }
 });
-io.on('connection', (socket) => socket.join(`user:${socket.user.sub}`));
+io.on('connection', (socket) => {
+  socket.join(`user:${socket.user.sub}`);
+  socket.join(`role:${socket.user.role}`);
+});
 server.listen(config.port, () => console.log(`HomeServe gateway listening on :${config.port}`));

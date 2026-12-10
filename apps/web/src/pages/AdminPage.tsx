@@ -6,10 +6,12 @@ import {
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BrandName from '../components/BrandName';
+import AdminTrackingView from '../components/AdminTrackingView';
 import StatusBadge from '../components/StatusBadge';
 import { apiRequest, mapAdminDriverAssignments, mapAdminUser, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
 import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
+import { actualDropoffAt, actualPickupAt, beninDateTime, formatDurationBetween, isDeliveryLate, statusEventAt } from '../lib/trackingUtils';
 import type { AdminDriverAssignments, AdminRecord, AdminUser, Appointment, AppointmentStatus, WithdrawalRequest, WithdrawalStatus } from '../lib/types';
 
 type AdminView = 'dashboard' | 'profile' | 'deliveries' | 'deliveryNew' | 'drivers' | 'tracking' | 'payments' | 'analytics' | 'users';
@@ -22,7 +24,7 @@ const viewCopy: Record<AdminView, { title: string; subtitle: ReactNode }> = {
   deliveries: { title: 'Gestion des livraisons', subtitle: 'Recherchez et gérez les demandes enregistrées sur la plateforme.' },
   deliveryNew: { title: 'Création de livraison', subtitle: 'Créez une demande pour un client déjà inscrit et choisissez un service disponible.' },
   drivers: { title: 'Livreurs affectés', subtitle: 'Consultez les affectations réelles et les livraisons associées.' },
-  tracking: { title: 'Suivi des livraisons', subtitle: 'Consultez les étapes de traitement déclarées pour chaque demande.' },
+  tracking: { title: 'Suivi des livraisons', subtitle: 'Contrôlez les déplacements des livreurs, les événements réels et le parcours des colis.' },
   payments: { title: 'Paiements et factures', subtitle: 'Consultez les montants des prestations selon leur statut.' },
   analytics: { title: 'Statistiques et rapports', subtitle: 'Analysez l’activité enregistrée et exportez les réservations.' },
   users: { title: 'Gestion des comptes', subtitle: 'Consultez les comptes particuliers, livreurs et entreprises, puis désactivez ou réactivez leur accès.' },
@@ -639,14 +641,7 @@ export default function AdminPage() {
         <p className="admin-data-note">Les affectations proviennent de la relation enregistrée sur chaque demande. Les téléphones et villes ne s’affichent que s’ils sont renseignés dans le profil; aucune disponibilité ni position GPS n’est simulée.</p>
       </section>}
 
-      {view === 'tracking' && <div className="admin-tracking-layout">
-        <section className="panel admin-panel">
-          <AdminPanelTitle icon={MapPin} title="Suivi d’avancement" />
-          <p className="admin-data-note">Le suivi temps réel GPS n’est pas disponible. Les étapes ci-dessous reflètent le statut déclaré pour chaque réservation.</p>
-          {appointments.length ? <div className="admin-tracking-list">{appointments.slice(0, 12).map((job) => <TrackingCard key={job.id} job={job} />)}</div> : <AdminEmpty text="Aucune livraison à suivre pour le moment." />}
-        </section>
-        <section className="panel admin-panel admin-location-panel"><MapPin size={28} /><strong>Suivi par adresse</strong><p>Les adresses de destination sont disponibles dans la gestion des livraisons. Aucune carte ni position du livreur n’est connectée actuellement.</p><Link className="text-link" to="/app/admin/deliveries">Ouvrir les livraisons <ArrowRight size={15} /></Link></section>
-      </div>}
+      {view === 'tracking' && <AdminTrackingView appointments={appointments} onOpenDetail={setSelectedDelivery} />}
 
       {view === 'payments' && <>
         <div className="admin-metric-grid admin-finance-metrics">
@@ -834,14 +829,51 @@ function AdminDeliveryDetail({ appointment, onClose, onSaved }: { appointment: A
   ), 0);
   const collected = manuallyCollected + (appointment.payment?.status === 'paid' ? Number(appointment.payment.amount) : 0);
   const outstanding = Math.max(0, billed - collected);
+  const pickupTime = actualPickupAt(appointment);
+  const dropoffTime = actualDropoffAt(appointment);
+  const confirmedTime = statusEventAt(appointment, 'confirmed');
+  const requestedTime = statusEventAt(appointment, 'completion_requested');
+  const completedTime = statusEventAt(appointment, 'completed');
+  const late = isDeliveryLate(appointment);
   return <div className="admin-detail-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="admin-delivery-detail" role="dialog" aria-modal="true" aria-labelledby="admin-delivery-detail-title">
       <div className="admin-delivery-detail-heading"><div><small>DOSSIER DE LIVRAISON</small><h2 id="admin-delivery-detail-title">#{appointment.id.slice(0, 8).toUpperCase()} · {appointment.serviceTitle}</h2></div><button type="button" onClick={onClose} aria-label="Fermer"><XCircle size={20} /></button></div>
       <div className="admin-delivery-detail-grid">
-        <article><h3>Client et contacts</h3><p><strong>{appointment.customer}</strong><br />{appointment.customerEmail || 'E-mail non renseigné'}</p><p>Remise : {appointment.pickupContactName || 'Non renseignée'} · {appointment.pickupContactPhone || 'Téléphone non renseigné'}</p><p>Réception : {appointment.recipientName || 'Non renseignée'} · {appointment.recipientPhone || 'Téléphone non renseigné'}</p></article>
-        <article><h3>Trajet et affectation</h3><p>Départ : {formatAddress(appointment.pickupAddress, appointment.pickupDistrict, appointment.pickupCity) || appointment.address || 'Non renseigné'}</p><p>Arrivée : {formatAddress(appointment.destinationAddress, appointment.destinationDistrict, appointment.destinationCity) || 'Non renseignée'}</p><p>Livreur : {appointment.provider} · {appointment.providerEmail || 'Coordonnée non renseignée'}</p><p>Véhicule : {appointment.assignedVehicle || 'Aucun véhicule enregistré'}</p></article>
-        <article><h3>Montants réels enregistrés</h3><p>Prix annoncé : <strong>{money(appointment.amount)}</strong></p><p>Mobile Money : {appointment.payment ? `${money(appointment.payment.amount)} · ${appointment.payment.status}` : 'Aucun paiement Mobile Money enregistré'}</p><p>Dépenses liées enregistrées : <strong>{money(expenses)}</strong></p><p>Factures et paiements manuels : {records.filter((record) => record.record_type === 'invoice_payment').length || 'Aucun enregistrement'}</p></article>
-        <article><h3>Horaires et statut</h3><p>Prévu : {prettyDate(appointment.date)} à {appointment.time}</p><p>Début réel : {appointment.actualStartAt ? new Date(appointment.actualStartAt).toLocaleString('fr-FR') : 'Non enregistré'}</p><p>Fin réelle : {appointment.actualEndAt ? new Date(appointment.actualEndAt).toLocaleString('fr-FR') : 'Non enregistrée'}</p><StatusBadge status={appointment.status} /></article>
+        <article>
+          <h3>Client et contacts</h3>
+          <p><strong>{appointment.customer}</strong><br />{appointment.customerEmail || 'E-mail non renseigné'}<br />Tél. client : {appointment.customerPhone || 'Non renseigné'}</p>
+          <p>Remise au départ : {appointment.pickupContactName || 'Non renseignée'} · {appointment.pickupContactPhone || 'Téléphone non renseigné'}</p>
+          <p>Réception à l’arrivée : {appointment.recipientName || 'Non renseignée'} · {appointment.recipientPhone || 'Téléphone non renseigné'}</p>
+          {appointment.packageType && <p>Colis : {packageTypeLabel(appointment.packageType)}</p>}
+          {appointment.notes && <p>Instructions : {appointment.notes}</p>}
+        </article>
+        <article>
+          <h3>Livreur, trajet et GPS</h3>
+          <p><strong>{appointment.providerFullName || appointment.provider}</strong> · {appointment.providerPhone || 'Téléphone non renseigné'}<br />{appointment.providerEmail || 'E-mail non renseigné'}</p>
+          <p>Départ : {formatAddress(appointment.pickupAddress, appointment.pickupDistrict, appointment.pickupCity) || 'Non détaillé'}</p>
+          <p>Arrivée : {formatAddress(appointment.destinationAddress, appointment.destinationDistrict, appointment.destinationCity) || appointment.address || 'Non renseignée'}</p>
+          <p>Véhicule : {appointment.assignedVehicle || 'Aucun véhicule enregistré'}</p>
+          <p>Dernière position GPS : {appointment.driverLocation ? `${appointment.driverLocation.latitude.toFixed(5)}, ${appointment.driverLocation.longitude.toFixed(5)} (${beninDateTime(appointment.driverLocation.updatedAt)})` : 'Non disponible (GPS non activé)'}</p>
+          <p>Points de trajet GPS : {appointment.routePoints.length} point(s) enregistré(s)</p>
+        </article>
+        <article>
+          <h3>Heures de passage réelles</h3>
+          <p>Demande créée : {beninDateTime(appointment.createdAt)}</p>
+          <p>Créneau prévu : {prettyDate(appointment.date)} à {appointment.time}</p>
+          <p>Confirmée par livreur : {beninDateTime(confirmedTime, 'Non enregistrée')}</p>
+          <p>Récupération du colis : <strong>{beninDateTime(pickupTime, 'Non encore récupéré')}</strong></p>
+          <p>Demande de confirmation : {beninDateTime(requestedTime, 'Non enregistrée')}</p>
+          <p>Remise / clôture : <strong>{beninDateTime(completedTime ?? dropoffTime, 'Non encore remis')}</strong></p>
+          <p>Durée réelle : {formatDurationBetween(pickupTime, dropoffTime)}</p>
+          <div className="admin-status-stack"><StatusBadge status={appointment.status} />{late && <span className="admin-late-badge">En retard</span>}</div>
+        </article>
+        <article>
+          <h3>Montants réels enregistrés</h3>
+          <p>Prix annoncé : <strong>{money(appointment.amount)}</strong></p>
+          <p>Mobile Money : {appointment.payment ? `${money(appointment.payment.amount)} · ${appointment.payment.status} (${appointment.payment.reference})` : 'Aucun paiement Mobile Money enregistré'}</p>
+          <p>Dépenses liées enregistrées : <strong>{money(expenses)}</strong></p>
+          <p>Factures et paiements manuels : {records.filter((record) => record.record_type === 'invoice_payment').length || 'Aucun enregistrement'}</p>
+        </article>
       </div>
       <p className="admin-data-note">Récapitulatif financier enregistré · Facturé : {money(billed)} · Encaissé : {money(collected)} · Reste dû : {money(outstanding)} · Dépenses liées : {money(expenses)}. Les paiements en attente ne sont pas comptés comme encaissés.</p>
       <p className="admin-data-note">Heure de Porto-Novo · Début réel : {beninDateTimeLabel(appointment.actualStartAt)} · Fin réelle : {beninDateTimeLabel(appointment.actualEndAt)}</p>
@@ -857,14 +889,4 @@ function AdminDeliveryDetail({ appointment, onClose, onSaved }: { appointment: A
       <section className="admin-delivery-history"><h3>Incidents, plaintes et évaluations liés</h3>{loading ? <p>Chargement…</p> : records.length ? records.map((record) => <div key={record.id}><strong>{record.title}</strong><span>{record.record_type}</span><small>{Object.entries(record.data).map(([key, value]) => `${key.replaceAll('_', ' ')} : ${String(value)}`).join(' · ')}</small></div>) : <p>Aucun incident, plainte, dépense ou avis lié n’a été enregistré.</p>}</section>
     </section>
   </div>;
-}
-
-function TrackingCard({ job }: { job: Appointment }) {
-  const steps: Array<{ label: string; state: 'done' | 'active' | 'waiting' }> = [
-    { label: 'Demande créée', state: 'done' },
-    { label: 'Confirmée', state: ['confirmed', 'in_progress', 'completion_requested', 'completed'].includes(job.status) ? 'done' : 'waiting' },
-    { label: 'En cours de livraison', state: ['in_progress', 'completion_requested', 'completed'].includes(job.status) ? job.status === 'in_progress' ? 'active' : 'done' : 'waiting' },
-    { label: 'Livrée', state: job.status === 'completed' ? 'done' : job.status === 'completion_requested' ? 'active' : 'waiting' },
-  ];
-  return <article className="admin-tracking-card"><div className="admin-tracking-heading"><div><strong>#{job.id.slice(0, 8).toUpperCase()}</strong><small>{job.serviceTitle} · {job.customer}</small></div><StatusBadge status={job.status} /></div><div className="admin-tracking-steps">{steps.map((step) => <div className={step.state} key={step.label}><i>{step.state === 'done' ? <Check size={12} /> : null}</i><span>{step.label}</span></div>)}</div><div className="admin-tracking-footer"><span><CalendarDays size={14} />{prettyDate(job.date)} · {job.time}</span><span><MapPin size={14} />{job.address}</span></div></article>;
 }

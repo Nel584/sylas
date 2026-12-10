@@ -7,15 +7,15 @@ from decimal import Decimal
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models import Avg, Count, Prefetch, Q, Sum
 from django.db.models.functions import Lower
 from django.http import FileResponse, Http404, JsonResponse
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
-from .models import AdminRecord, Appointment, AppointmentStatusHistory, AuthOtpChallenge, Category, EnterpriseProfile, MobileMoneyPayment, Notification, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
-from .serializers import AdminAppointmentOperationsInput, AdminRecordSerializer, AdminUserStatusInput, AppointmentSerializer, CategorySerializer, EnterpriseProfileSerializer, InternalUserSerializer, MobileMoneyPaymentSerializer, NotificationSerializer, ProviderProfileInput, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
+from .models import AdminRecord, Appointment, AppointmentStatusHistory, AuthOtpChallenge, Category, DeliveryLocationPoint, DeliveryRating, EnterpriseProfile, MobileMoneyPayment, Notification, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
+from .serializers import AdminAppointmentOperationsInput, AdminRecordSerializer, AdminUserStatusInput, AdminVehicleVerificationInput, AppointmentSerializer, CategorySerializer, DeliveryRatingInput, EnterpriseProfileSerializer, InternalUserSerializer, MobileMoneyPaymentSerializer, NotificationSerializer, ProviderLocationInput, ProviderProfileInput, ServiceSerializer, UserSerializer, WithdrawalRequestCreateInput, WithdrawalRequestReviewInput, WithdrawalRequestSerializer
 
 def health_view(_request):
     # Keep container health independent from DRF authentication, renderers,
@@ -172,7 +172,11 @@ class AdminUserListView(APIView):
 class AdminDriverAssignmentsView(APIView):
     def get(self, request):
         appointment_queryset = Appointment.objects.select_related(
-            'service', 'customer', 'provider', 'provider__provider_profile', 'payment',
+            'service', 'customer', 'provider', 'provider__provider_profile', 'payment', 'customer_rating',
+        ).prefetch_related(
+            'location_points',
+            'status_history__changed_by',
+            'admin_records',
         ).order_by('-date', '-time', '-created_at')
         assigned_providers = User.objects.filter(
             role='provider',
@@ -182,15 +186,62 @@ class AdminDriverAssignmentsView(APIView):
         ).distinct().order_by('name')
         assigned_provider_ids = [provider.pk for provider in assigned_providers]
 
-        assigned_drivers = [{
-            'id': str(provider.pk),
-            'name': provider.name,
-            'phone': provider.phone,
-            'city': provider.city,
-            'rating': str(getattr(getattr(provider, 'provider_profile', None), 'rating', '')) or None,
-            'review_count': getattr(getattr(provider, 'provider_profile', None), 'review_count', 0),
-            'deliveries': AppointmentSerializer(provider.assigned_appointments, many=True).data,
-        } for provider in assigned_providers]
+        vehicle_records_map = {}
+        for record in AdminRecord.objects.filter(record_type='vehicle').order_by('-created_at'):
+            reg = str((record.data or {}).get('registration', '')).strip().upper()
+            if reg and reg not in vehicle_records_map:
+                vehicle_records_map[reg] = record
+
+        ratings_by_provider = {}
+        for item in DeliveryRating.objects.filter(provider_id__in=assigned_provider_ids).select_related('customer').order_by('-created_at'):
+            ratings_by_provider.setdefault(item.provider_id, []).append(item)
+
+        assigned_drivers = []
+        for provider in assigned_providers:
+            try:
+                profile = provider.provider_profile
+            except ProviderProfile.DoesNotExist:
+                profile = None
+            provider_ratings = ratings_by_provider.get(provider.pk, [])
+            review_count = len(provider_ratings)
+            avg_rating = (
+                f'{sum(item.rating for item in provider_ratings) / review_count:.2f}'
+                if review_count > 0
+                else None
+            )
+            assigned_drivers.append({
+                'id': str(provider.pk),
+                'name': provider.name,
+                'phone': provider.phone,
+                'city': provider.city,
+                'has_photo': bool(profile and profile.identity_photo),
+                'transport_modes': list(profile.transport_modes) if profile and profile.transport_modes else [],
+                'vehicle_make_model': profile.vehicle_make_model if profile else '',
+                'vehicle_registration': profile.vehicle_registration if profile else '',
+                'vehicle_verification_status': profile.vehicle_verification_status if profile else 'unverified',
+                'vehicle_verified_at': profile.vehicle_verified_at.isoformat() if profile and profile.vehicle_verified_at else None,
+                'vehicle_verification_note': profile.vehicle_verification_note if profile else '',
+                'has_vehicle_document': bool(profile and (profile.motorcycle_document or profile.car_document)),
+                'has_driver_license': bool(profile and profile.driver_license_document),
+                'rating': avg_rating,
+                'review_count': review_count,
+                'ratings': [
+                    {
+                        'id': str(item.id),
+                        'appointment_id': str(item.appointment_id),
+                        'rating': item.rating,
+                        'comment': item.comment,
+                        'customer_name': item.customer.name,
+                        'created_at': item.created_at.isoformat(),
+                    }
+                    for item in provider_ratings
+                ],
+                'deliveries': AppointmentSerializer(
+                    provider.assigned_appointments,
+                    many=True,
+                    context={'vehicle_records_by_reg': vehicle_records_map},
+                ).data,
+            })
 
         service_only_providers = User.objects.filter(
             role='provider',
@@ -214,6 +265,108 @@ class AdminDriverAssignmentsView(APIView):
             'assigned_drivers': assigned_drivers,
             'service_only_drivers': service_only_drivers,
         })
+
+
+class AdminDriverVehicleVerificationView(APIView):
+    def patch(self, request, user_id):
+        body = AdminVehicleVerificationInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            user = User.objects.get(pk=user_id, role='provider')
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        profile, _ = ProviderProfile.objects.get_or_create(
+            user=user,
+            defaults={'business_name': user.name, 'bio': 'Livreur Sylas.'},
+        )
+        values = body.validated_data
+        verification_status = values['status']
+        if 'vehicle_make_model' in values:
+            profile.vehicle_make_model = values['vehicle_make_model'].strip()
+        if 'vehicle_registration' in values:
+            profile.vehicle_registration = values['vehicle_registration'].strip()
+        profile.vehicle_verification_status = verification_status
+        profile.vehicle_verification_note = values.get('note', '').strip()
+        profile.vehicle_verified_at = timezone.now() if verification_status == 'verified' else None
+        profile.save(update_fields=[
+            'vehicle_make_model', 'vehicle_registration', 'vehicle_verification_status',
+            'vehicle_verification_note', 'vehicle_verified_at', 'updated_at',
+        ])
+        return Response({
+            'driver_id': str(user.id),
+            'vehicle_make_model': profile.vehicle_make_model,
+            'vehicle_registration': profile.vehicle_registration,
+            'vehicle_verification_status': profile.vehicle_verification_status,
+            'vehicle_verified_at': profile.vehicle_verified_at.isoformat() if profile.vehicle_verified_at else None,
+            'vehicle_verification_note': profile.vehicle_verification_note,
+        })
+
+
+class AdminDriverPhotoView(APIView):
+    def get(self, _request, user_id):
+        try:
+            user = User.objects.select_related('provider_profile').get(pk=user_id, role='provider')
+            profile = user.provider_profile
+        except (User.DoesNotExist, ProviderProfile.DoesNotExist) as exc:
+            raise Http404 from exc
+        if not profile.identity_photo:
+            raise Http404
+        response = FileResponse(
+            profile.identity_photo.open('rb'),
+            as_attachment=False,
+            filename=profile.identity_photo_name or 'photo-livreur',
+            content_type=profile.identity_photo_content_type or 'application/octet-stream',
+        )
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+
+class DeliveryRatingCreateView(APIView):
+    def post(self, request, appointment_id):
+        body = DeliveryRatingInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        values = body.validated_data
+        with transaction.atomic():
+            try:
+                appointment = Appointment.objects.select_for_update().select_related('provider', 'customer').get(pk=appointment_id)
+            except Appointment.DoesNotExist as exc:
+                raise Http404 from exc
+            if str(appointment.customer_id) != str(values['customer_id']):
+                return Response({'message': 'Vous ne pouvez évaluer que vos propres livraisons.'}, status=status.HTTP_403_FORBIDDEN)
+            if appointment.status != 'completed':
+                return Response({'message': 'Une évaluation ne peut être envoyée qu’après une livraison terminée.'}, status=status.HTTP_409_CONFLICT)
+            if DeliveryRating.objects.filter(appointment=appointment).exists():
+                return Response({'message': 'Vous avez déjà évalué cette livraison.'}, status=status.HTTP_409_CONFLICT)
+
+            rating = DeliveryRating.objects.create(
+                appointment=appointment,
+                customer=appointment.customer,
+                provider=appointment.provider,
+                rating=values['rating'],
+                comment=values.get('comment', '').strip(),
+            )
+            stats = DeliveryRating.objects.filter(provider=appointment.provider).aggregate(
+                avg=Avg('rating'),
+                total=Count('id'),
+            )
+            profile, _ = ProviderProfile.objects.get_or_create(
+                user=appointment.provider,
+                defaults={'business_name': appointment.provider.name, 'bio': 'Livreur Sylas.'},
+            )
+            profile.rating = round(float(stats['avg'] or 0), 2)
+            profile.review_count = int(stats['total'] or 0)
+            profile.save(update_fields=['rating', 'review_count', 'updated_at'])
+
+        return Response({
+            'id': str(rating.id),
+            'appointment_id': str(appointment.id),
+            'rating': rating.rating,
+            'comment': rating.comment,
+            'created_at': rating.created_at.isoformat(),
+            'provider_rating': float(profile.rating),
+            'provider_review_count': profile.review_count,
+        }, status=status.HTTP_201_CREATED)
 
 
 class AdminRecordListCreateView(APIView):
@@ -469,6 +622,22 @@ PROVIDER_DOCUMENT_TYPES = {
 MAX_PROVIDER_DOCUMENT_BYTES = 5 * 1024 * 1024
 
 
+def serialize_provider_location(profile):
+    if (
+        profile is None
+        or profile.last_latitude is None
+        or profile.last_longitude is None
+        or profile.last_location_updated_at is None
+    ):
+        return None
+    return {
+        'latitude': float(profile.last_latitude),
+        'longitude': float(profile.last_longitude),
+        'accuracy_m': profile.last_location_accuracy_m,
+        'updated_at': profile.last_location_updated_at.isoformat(),
+    }
+
+
 def provider_profile_payload(user, profile):
     documents = {}
     for kind, (file_field, name_field, _content_type_field) in PROVIDER_DOCUMENT_FIELDS.items():
@@ -480,7 +649,11 @@ def provider_profile_payload(user, profile):
         'full_name': user.name,
         'phone': user.phone or '',
         'transport_modes': profile.transport_modes or [],
+        'vehicle_make_model': profile.vehicle_make_model,
+        'vehicle_registration': profile.vehicle_registration,
+        'vehicle_verification_status': profile.vehicle_verification_status,
         'documents': documents,
+        'location': serialize_provider_location(profile),
     }
 
 
@@ -527,8 +700,104 @@ class ProviderProfileView(APIView):
             user.phone = values['phone']
             user.save(update_fields=['name', 'phone', 'updated_at'])
             profile.transport_modes = values['transport_modes']
-            profile.save(update_fields=['transport_modes', 'updated_at'])
+            profile_update_fields = ['transport_modes', 'updated_at']
+            if 'vehicle_make_model' in values:
+                profile.vehicle_make_model = values['vehicle_make_model'].strip()
+                profile_update_fields.append('vehicle_make_model')
+            if 'vehicle_registration' in values:
+                profile.vehicle_registration = values['vehicle_registration'].strip()
+                profile_update_fields.append('vehicle_registration')
+            profile.save(update_fields=profile_update_fields)
         return Response(provider_profile_payload(user, profile))
+
+
+class ProviderLocationView(APIView):
+    def post(self, request, user_id):
+        body = ProviderLocationInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            user = User.objects.get(pk=user_id, role='provider', is_active=True)
+        except User.DoesNotExist as exc:
+            raise Http404 from exc
+        profile, _ = ProviderProfile.objects.get_or_create(
+            user=user,
+            defaults={'business_name': user.name, 'bio': 'Livreur Sylas.'},
+        )
+        values = body.validated_data
+        now = timezone.now()
+        with transaction.atomic():
+            profile.last_latitude = values['latitude']
+            profile.last_longitude = values['longitude']
+            profile.last_location_accuracy_m = values.get('accuracy_m')
+            profile.last_location_updated_at = now
+            profile.save(update_fields=[
+                'last_latitude', 'last_longitude', 'last_location_accuracy_m', 'last_location_updated_at', 'updated_at',
+            ])
+            active_deliveries = list(
+                Appointment.objects.filter(provider=user, status='in_progress').only('id')
+            )
+            for delivery in active_deliveries:
+                latest_point = delivery.location_points.order_by('-recorded_at', '-id').first()
+                if (
+                    latest_point is not None
+                    and latest_point.latitude == values['latitude']
+                    and latest_point.longitude == values['longitude']
+                    and (now - latest_point.recorded_at).total_seconds() < 5
+                ):
+                    continue
+                DeliveryLocationPoint.objects.create(
+                    appointment=delivery,
+                    provider=user,
+                    latitude=values['latitude'],
+                    longitude=values['longitude'],
+                    accuracy_m=values.get('accuracy_m'),
+                    recorded_at=now,
+                )
+        return Response({
+            'provider_id': str(user.id),
+            'latitude': float(values['latitude']),
+            'longitude': float(values['longitude']),
+            'accuracy_m': values.get('accuracy_m'),
+            'updated_at': now.isoformat(),
+            'active_appointment_ids': [str(item.id) for item in active_deliveries],
+        }, status=status.HTTP_200_OK)
+
+
+class AdminTrackingView(APIView):
+    def get(self, _request):
+        deliveries = Appointment.objects.select_related(
+            'service', 'customer', 'provider', 'provider__provider_profile', 'payment',
+        ).prefetch_related(
+            'location_points',
+            'status_history__changed_by',
+        ).order_by('-date', '-time', '-created_at')
+
+        drivers = User.objects.filter(role='provider', is_active=True).select_related('provider_profile').order_by('name')
+        driver_rows = []
+        for driver in drivers:
+            try:
+                profile = driver.provider_profile
+            except ProviderProfile.DoesNotExist:
+                profile = None
+            driver_rows.append({
+                'id': str(driver.id),
+                'name': driver.name,
+                'business_name': profile.business_name if profile else driver.name,
+                'phone': driver.phone,
+                'city': driver.city,
+                'transport_modes': profile.transport_modes if profile else [],
+                'location': serialize_provider_location(profile),
+            })
+
+        records = AdminRecord.objects.filter(
+            Q(appointment__isnull=False) | Q(record_type='vehicle'),
+        ).select_related('appointment', 'subject_user')
+
+        return Response({
+            'deliveries': AppointmentSerializer(deliveries, many=True).data,
+            'drivers': driver_rows,
+            'records': AdminRecordSerializer(records, many=True).data,
+        })
 
 
 class ProviderProfileDocumentView(APIView):
@@ -730,7 +999,9 @@ class ServiceViewSet(viewsets.ModelViewSet):
         return queryset
 
 class AppointmentViewSet(viewsets.ModelViewSet):
-    queryset = Appointment.objects.select_related('service', 'customer', 'provider', 'provider__provider_profile', 'payment')
+    queryset = Appointment.objects.select_related(
+        'service', 'customer', 'provider', 'provider__provider_profile', 'payment', 'customer_rating',
+    ).prefetch_related('location_points', 'status_history__changed_by', 'admin_records')
     serializer_class = AppointmentSerializer
     filterset_fields = ['customer', 'provider', 'status', 'date']
 
