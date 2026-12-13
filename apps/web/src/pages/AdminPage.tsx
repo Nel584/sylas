@@ -198,7 +198,7 @@ function deliveryDeadlineResult(delivery: Appointment) {
 }
 
 function AdminDeliveryTraceEditor({ delivery, onSaved }: { delivery: Appointment; onSaved: () => void }) {
-  const [pickupDeparture, setPickupDeparture] = useState(toBeninDateTimeInput(actualPickupAt(delivery)));
+  const [pickupDeparture, setPickupDeparture] = useState(toBeninDateTimeInput(delivery.pickupDepartureAt));
   const [deliveryDeparture, setDeliveryDeparture] = useState(toBeninDateTimeInput(delivery.deliveryDepartureAt));
   const [pickupWeather, setPickupWeather] = useState(delivery.pickupDepartureWeather);
   const [deliveryWeather, setDeliveryWeather] = useState(delivery.deliveryDepartureWeather);
@@ -213,7 +213,7 @@ function AdminDeliveryTraceEditor({ delivery, onSaved }: { delivery: Appointment
       await apiRequest(`/admin/appointments/${delivery.id}/operations`, {
         method: 'PATCH',
         body: JSON.stringify({
-          actual_start_at: beninDateTimeToIso(pickupDeparture),
+          pickup_departure_at: beninDateTimeToIso(pickupDeparture),
           delivery_departure_at: beninDateTimeToIso(deliveryDeparture),
           pickup_departure_weather: pickupWeather.trim(),
           delivery_departure_weather: deliveryWeather.trim(),
@@ -231,7 +231,7 @@ function AdminDeliveryTraceEditor({ delivery, onSaved }: { delivery: Appointment
     <section className="admin-delivery-fact admin-delivery-trace-fact">
       <h3>Départs, météo et délai</h3>
       <dl>
-        <div><dt>Départ vers le point de récupération</dt><dd>{beninDateTime(actualPickupAt(delivery), 'Non enregistré')}</dd></div>
+        <div><dt>Départ vers le point de récupération</dt><dd>{beninDateTime(delivery.pickupDepartureAt, 'Non enregistré')}</dd></div>
         <div><dt>Météo au départ vers la récupération</dt><dd>{delivery.pickupDepartureWeather || 'Non renseignée'}</dd></div>
         <div><dt>Départ vers la destination</dt><dd>{beninDateTime(delivery.deliveryDepartureAt, 'Non enregistré')}</dd></div>
         <div><dt>Météo au départ vers la destination</dt><dd>{delivery.deliveryDepartureWeather || 'Non renseignée'}</dd></div>
@@ -835,6 +835,7 @@ export default function AdminPage() {
                                     <article key={incident.id}>
                                       <b>{incident.title}</b>
                                       <span>{incident.kind || 'Type non précisé'}{incident.startedAt ? ` · Début : ${beninDateTime(incident.startedAt)}` : ''}{incident.endedAt ? ` · Fin : ${beninDateTime(incident.endedAt)}` : ''}</span>
+                                      {incident.description && <p>{incident.description}</p>}
                                       {incident.consequence && <p>{incident.consequence}</p>}
                                       {incident.cause && <small>Cause consignée : {incident.cause}</small>}
                                       {incident.solution && <small>Suite donnée : {incident.solution}</small>}

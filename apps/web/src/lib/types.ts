@@ -52,6 +52,7 @@ export interface DeliveryIncident {
   id: string;
   title: string;
   kind: string;
+  description: string;
   startedAt: string;
   endedAt: string;
   vehicle: string;
@@ -160,6 +161,7 @@ export interface Appointment {
   destinationAddress: string;
   packageType: PackageType | '';
   amount: number | null;
+  pickupDepartureAt: string | null;
   actualStartAt: string | null;
   pickupDepartureWeather: string;
   deliveryDepartureAt: string | null;

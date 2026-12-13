@@ -57,6 +57,7 @@ router.patch('/appointments/:id/operations', async (req, res, next) => {
     const body = z.object({
       amount: z.number().nonnegative().nullable().optional(),
       assigned_vehicle: z.string().trim().max(160).optional(),
+      pickup_departure_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
       actual_start_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
       pickup_departure_weather: z.string().trim().max(200).optional(),
       delivery_departure_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),

@@ -187,6 +187,7 @@ class Appointment(TimeStampedModel):
     destination_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     destination_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     package_type = models.CharField(max_length=12, choices=PACKAGE_TYPE_CHOICES, blank=True)
+    pickup_departure_at = models.DateTimeField(null=True, blank=True)
     actual_start_at = models.DateTimeField(null=True, blank=True)
     pickup_departure_weather = models.CharField(max_length=200, blank=True)
     delivery_departure_at = models.DateTimeField(null=True, blank=True)

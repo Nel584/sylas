@@ -243,7 +243,7 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'package_type', 'status', 'amount', 'payment_operator',
             'payment_phone', 'payment', 'status_history', 'driver_location', 'route_points',
             'vehicle_summary', 'customer_rating', 'incidents',
-            'actual_start_at', 'actual_end_at', 'assigned_vehicle', 'used_transport_mode',
+            'pickup_departure_at', 'actual_start_at', 'actual_end_at', 'assigned_vehicle', 'used_transport_mode',
             'pickup_departure_weather', 'delivery_departure_at', 'delivery_departure_weather',
             'used_vehicle_make_model', 'used_vehicle_registration', 'used_vehicle_verification_status',
             'used_vehicle_verified_at', 'used_vehicle_verification_note', 'used_vehicle_document_recorded',
@@ -373,6 +373,7 @@ class AppointmentSerializer(serializers.ModelSerializer):
                 'id': str(record.id),
                 'title': record.title,
                 'kind': str((record.data or {}).get('kind', '')),
+                'description': str((record.data or {}).get('description', '')),
                 'started_at': str((record.data or {}).get('started_at', '')),
                 'ended_at': str((record.data or {}).get('ended_at', '')),
                 'vehicle': str((record.data or {}).get('vehicle', '')),
@@ -559,7 +560,7 @@ class AdminRecordSerializer(serializers.ModelSerializer):
             'rating': ('rating', 'review_count'),
         }
         allowed_by_type = {
-            'incident': {'kind', 'started_at', 'ended_at', 'vehicle', 'consequence', 'cost', 'solution', 'cause', 'cause_confidence'},
+            'incident': {'kind', 'started_at', 'ended_at', 'vehicle', 'description', 'consequence', 'cost', 'solution', 'cause', 'cause_confidence'},
             'expense': {'category', 'amount', 'date', 'description', 'vehicle'},
             'complaint': {'reason', 'status', 'response', 'resolution_hours', 'refund'},
             'vehicle': {'registration', 'make_model', 'state', 'availability', 'service_due', 'replacement'},
@@ -631,6 +632,7 @@ class AdminRecordSerializer(serializers.ModelSerializer):
 class AdminAppointmentOperationsInput(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0'), required=False, allow_null=True)
     assigned_vehicle = serializers.CharField(max_length=160, required=False, allow_blank=True)
+    pickup_departure_at = serializers.DateTimeField(required=False, allow_null=True)
     actual_start_at = serializers.DateTimeField(required=False, allow_null=True)
     pickup_departure_weather = serializers.CharField(max_length=200, required=False, allow_blank=True)
     delivery_departure_at = serializers.DateTimeField(required=False, allow_null=True)
