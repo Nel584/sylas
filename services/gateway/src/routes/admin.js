@@ -58,6 +58,9 @@ router.patch('/appointments/:id/operations', async (req, res, next) => {
       amount: z.number().nonnegative().nullable().optional(),
       assigned_vehicle: z.string().trim().max(160).optional(),
       actual_start_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
+      pickup_departure_weather: z.string().trim().max(200).optional(),
+      delivery_departure_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
+      delivery_departure_weather: z.string().trim().max(200).optional(),
       actual_end_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
     }).partial().parse(req.body);
     const { data } = await dataService.patch(`/admin/appointments/${id}/operations/`, body, { headers: { 'X-Admin-Actor': req.user.sub } });

@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { Analytics, Appointment, AppointmentStatus, Category, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, PackageType, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, CourierTransport, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, PackageType, Service, User } from './types';
 
 interface BookingInput {
   service: Service;
@@ -69,7 +69,7 @@ export interface AppContextValue {
   openBooking: (service: Service) => void;
   closeBooking: () => void;
   bookService: (input: BookingInput) => Promise<Appointment>;
-  updateAppointment: (id: string, status: AppointmentStatus) => Promise<Appointment>;
+  updateAppointment: (id: string, status: AppointmentStatus, transportMode?: CourierTransport) => Promise<Appointment>;
   rateAppointment: (id: string, rating: number, comment: string) => Promise<DeliveryRating>;
   createAdminDelivery: (input: AdminDeliveryInput) => Promise<Appointment>;
   createService: (input: ServiceInput) => Promise<Service>;

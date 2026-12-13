@@ -146,7 +146,11 @@ router.post('/', async (req, res, next) => {
 
 router.patch('/:id/status', async (req, res, next) => {
   try {
-    const status = z.enum(['confirmed', 'in_progress', 'completion_requested', 'completed', 'failed', 'cancelled']).parse(req.body.status);
+    const body = z.object({
+      status: z.enum(['confirmed', 'in_progress', 'completion_requested', 'completed', 'failed', 'cancelled']),
+      transport_mode: z.enum(['motorcycle', 'car', 'bicycle']).optional(),
+    }).parse(req.body);
+    const status = body.status;
     const { data: current } = await dataService.get(`/appointments/${req.params.id}/`);
 
     if (!ownsAppointment(req.user, current)) return res.status(403).json({ message: 'Vous ne pouvez pas modifier cette livraison.' });
@@ -161,7 +165,26 @@ router.patch('/:id/status', async (req, res, next) => {
     }
 
     const statusUpdate = { status };
-    if (status === 'in_progress') statusUpdate.actual_start_at = new Date().toISOString();
+    if (status === 'in_progress') {
+      if (req.user.role !== 'provider' || !body.transport_mode) {
+        return res.status(400).json({ message: 'Sélectionnez le moyen de déplacement utilisé avant de démarrer la livraison.' });
+      }
+      const { data: profile } = await dataService.get(`/provider-profiles/${req.user.sub}/`);
+      const transportModes = Array.isArray(profile.transport_modes) ? profile.transport_modes : [];
+      if (!transportModes.includes(body.transport_mode)) {
+        return res.status(400).json({ message: 'Ce moyen de déplacement ne figure pas dans votre profil livreur.' });
+      }
+      statusUpdate.actual_start_at = new Date().toISOString();
+      statusUpdate.used_transport_mode = body.transport_mode;
+      statusUpdate.used_vehicle_make_model = String(profile.vehicle_make_model ?? '').trim();
+      statusUpdate.used_vehicle_registration = String(profile.vehicle_registration ?? '').trim();
+      statusUpdate.used_vehicle_verification_status = String(profile.vehicle_verification_status ?? 'unverified');
+      statusUpdate.used_vehicle_verified_at = profile.vehicle_verified_at ?? null;
+      statusUpdate.used_vehicle_verification_note = String(profile.vehicle_verification_note ?? '').trim();
+      const documents = profile.documents && typeof profile.documents === 'object' ? profile.documents : {};
+      statusUpdate.used_vehicle_document_recorded = Boolean(documents.motorcycle_document?.uploaded || documents.car_document?.uploaded);
+      statusUpdate.used_driver_license_recorded = Boolean(documents.driver_license_document?.uploaded);
+    }
     if (status === 'completed' || status === 'completion_requested') statusUpdate.actual_end_at = current.actual_end_at ?? new Date().toISOString();
     const { data } = await dataService.patch(`/appointments/${req.params.id}/`, statusUpdate, {
       headers: { 'X-Status-Actor': req.user.sub },

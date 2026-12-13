@@ -43,6 +43,28 @@ docker compose up --build
 
 Open `http://localhost:4000`.
 
+### Test the Sylas delivery tracking flow
+
+The data-service startup runs `seed_sylas_demo` and creates or preserves clearly
+labelled demonstration records for two couriers. The examples cover pending,
+confirmed, in-transit, awaiting-customer-confirmation, delivered, failed and
+cancelled deliveries, GPS route points, vehicle verification states, incidents,
+Mobile Money statuses and customer reviews. The GPS positions and addresses are
+simulated; they are for local testing only.
+
+| Role | Email | Initial password |
+|---|---|---|
+| Administrator | `admin@demo.sylas.local` | `SylasDemo2026!` |
+| Courier (motorcycle) | `livreur@demo.sylas.local` | `SylasDemo2026!` |
+| Courier (bicycle) | `livreur-velo@demo.sylas.local` | `SylasDemo2026!` |
+| Customer | `client@demo.sylas.local` | `SylasDemo2026!` |
+| Customer 2 | `client-2@demo.sylas.local` | `SylasDemo2026!` |
+
+The seed command is safe to rerun: it keeps existing demo accounts and deliveries,
+and adds missing route points, status events, payments and ratings without
+duplicating them. In a local Django setup, run `python manage.py seed_sylas_demo`
+after migrations and `seed_demo`.
+
 If you previously built an older data-service image, rebuild it once without cache:
 
 ```bash

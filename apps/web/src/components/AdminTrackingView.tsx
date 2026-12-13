@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, CheckCircle2, Clock3, History, LocateFixed, MapPin, PackageCheck,
+  AlertTriangle, CheckCircle2, Clock3, History, MapPin, PackageCheck,
   Phone, RefreshCw, Search, Truck, XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -361,7 +361,7 @@ export default function AdminTrackingView({ appointments, onOpenDetail }: AdminT
                   <th>Statut</th>
                   <th>Récupération</th>
                   <th>Destination</th>
-                  <th>Position GPS connue</th>
+                  <th>Satisfaction client</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -411,20 +411,11 @@ export default function AdminTrackingView({ appointments, onOpenDetail }: AdminT
                         <small>Remise : {beninDateTime(droppedOffAt, 'Non encore remis')}</small>
                       </td>
                       <td>
-                        {job.driverLocation ? (
-                          <div className="admin-gps-cell live">
-                            <strong>
-                              <LocateFixed size={12} /> {job.driverLocation.latitude.toFixed(5)}, {job.driverLocation.longitude.toFixed(5)}
-                            </strong>
-                            <small>MAJ : {beninDateTime(job.driverLocation.updatedAt)}</small>
-                            {job.driverLocation.accuracyM != null && <small>Précision ±{job.driverLocation.accuracyM} m</small>}
-                          </div>
-                        ) : (
-                          <div className="admin-gps-cell off">
-                            <strong>Non disponible</strong>
-                            <small>GPS livreur non activé</small>
-                          </div>
-                        )}
+                        <div className={`admin-satisfaction-cell ${job.customerRating ? (job.customerRating.rating >= 4 ? 'satisfied' : 'unsatisfied') : 'pending'}`}>
+                          {job.customerRating
+                            ? job.customerRating.rating >= 4 ? 'Satisfait' : 'Pas satisfait'
+                            : 'En attente'}
+                        </div>
                       </td>
                       <td onClick={(event) => event.stopPropagation()}>
                         <div className="admin-delivery-actions">

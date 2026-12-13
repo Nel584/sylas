@@ -161,8 +161,12 @@ export interface Appointment {
   packageType: PackageType | '';
   amount: number | null;
   actualStartAt: string | null;
+  pickupDepartureWeather: string;
+  deliveryDepartureAt: string | null;
+  deliveryDepartureWeather: string;
   actualEndAt: string | null;
   assignedVehicle: string;
+  usedTransportMode: CourierTransport | '';
   isLate: boolean | null;
   driverLocation: DriverLocation | null;
   pickupCoordinates: GeoCoordinates | null;

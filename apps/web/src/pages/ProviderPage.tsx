@@ -56,6 +56,7 @@ export default function ProviderPage() {
   const [savingWithdrawal, setSavingWithdrawal] = useState(false);
   const [gpsSharing, setGpsSharing] = useState(false);
   const [gpsLocation, setGpsLocation] = useState<DriverLocation | null>(null);
+  const [transportModes, setTransportModes] = useState<CourierTransport[]>([]);
   const [gpsError, setGpsError] = useState('');
   const gpsWatchIdRef = useRef<number | null>(null);
   const lastGpsSentAtRef = useRef(0);
@@ -102,6 +103,7 @@ export default function ProviderPage() {
       .then((raw) => {
         if (!active) return;
         const mapped = mapCourierProfile(raw);
+        setTransportModes(mapped.transportModes);
         if (mapped.location) setGpsLocation(mapped.location);
       })
       .catch(() => undefined);
@@ -205,11 +207,11 @@ export default function ProviderPage() {
     : 0;
   const pageCopy = viewCopy[currentView];
 
-  const transition = async (id: string, status: AppointmentStatus) => {
+  const transition = async (id: string, status: AppointmentStatus, transportMode?: CourierTransport) => {
     setUpdating(id);
     setError('');
     try {
-      await updateAppointment(id, status);
+      await updateAppointment(id, status, transportMode);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'La mise à jour de la course a échoué.');
     } finally {
@@ -280,7 +282,7 @@ export default function ProviderPage() {
           <div className="provider-dashboard-grid">
             <section className="panel provider-list-panel">
               <PanelTitle icon={Bike} title="Courses disponibles" action="/app/provider/courses" actionLabel="Voir toutes les courses" />
-              {pendingJobs.length ? <div className="provider-job-stack">{pendingJobs.slice(0, 3).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} compact />)}</div> : <EmptyState title="Aucune nouvelle course" text="Les demandes qui vous sont attribuées apparaîtront ici." />}
+              {pendingJobs.length ? <div className="provider-job-stack">{pendingJobs.slice(0, 3).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} transportModes={transportModes} compact />)}</div> : <EmptyState title="Aucune nouvelle course" text="Les demandes qui vous sont attribuées apparaîtront ici." />}
             </section>
             <div className="provider-dashboard-side">
               <section className="panel provider-location-card">
@@ -298,7 +300,7 @@ export default function ProviderPage() {
               </section>
               <section className="panel provider-list-panel">
                 <PanelTitle icon={PackageCheck} title="Livraison en cours" action="/app/provider/livraisons" actionLabel="Voir mes livraisons" />
-                {activeJobs.length ? <div className="provider-job-stack">{activeJobs.slice(0, 2).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} compact />)}</div> : <EmptyState title="Aucune livraison en cours" text="Vos courses acceptées s’afficheront ici." />}
+                {activeJobs.length ? <div className="provider-job-stack">{activeJobs.slice(0, 2).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} transportModes={transportModes} compact />)}</div> : <EmptyState title="Aucune livraison en cours" text="Vos courses acceptées s’afficheront ici." />}
               </section>
             </div>
           </div>
@@ -341,9 +343,9 @@ export default function ProviderPage() {
         </>
       )}
 
-      {currentView === 'courses' && <section className="panel provider-standalone-panel"><PanelTitle icon={Bike} title="Courses disponibles" /><p className="provider-panel-intro">Acceptez une demande pour commencer la course. Les changements de statut sont enregistrés sur votre compte.</p><label className="provider-course-search"><Search size={18} /><input value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} placeholder="Rechercher une course, un client ou une adresse…" /></label>{visiblePendingJobs.length ? <div className="provider-job-stack">{visiblePendingJobs.map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} />)}</div> : <EmptyState title={loading ? 'Chargement des demandes…' : pendingJobs.length ? 'Aucun résultat' : 'Aucune course disponible'} text={pendingJobs.length ? 'Essayez un autre terme de recherche.' : 'Les nouvelles demandes qui vous sont attribuées apparaîtront ici.'} />}</section>}
+      {currentView === 'courses' && <section className="panel provider-standalone-panel"><PanelTitle icon={Bike} title="Courses disponibles" /><p className="provider-panel-intro">Acceptez une demande pour commencer la course. Les changements de statut sont enregistrés sur votre compte.</p><label className="provider-course-search"><Search size={18} /><input value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} placeholder="Rechercher une course, un client ou une adresse…" /></label>{visiblePendingJobs.length ? <div className="provider-job-stack">{visiblePendingJobs.map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} transportModes={transportModes} />)}</div> : <EmptyState title={loading ? 'Chargement des demandes…' : pendingJobs.length ? 'Aucun résultat' : 'Aucune course disponible'} text={pendingJobs.length ? 'Essayez un autre terme de recherche.' : 'Les nouvelles demandes qui vous sont attribuées apparaîtront ici.'} />}</section>}
 
-      {currentView === 'livraisons' && <section className="panel provider-standalone-panel"><PanelTitle icon={PackageCheck} title="Mes livraisons actives" /><p className="provider-panel-intro">Cette liste reprend uniquement les courses associées à votre compte de livreur.</p>{activeJobs.length ? <div className="provider-job-stack">{activeJobs.map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} />)}</div> : <EmptyState title="Aucune livraison en cours" text="Les demandes acceptées seront affichées ici." />}</section>}
+      {currentView === 'livraisons' && <section className="panel provider-standalone-panel"><PanelTitle icon={PackageCheck} title="Mes livraisons actives" /><p className="provider-panel-intro">Cette liste reprend uniquement les courses associées à votre compte de livreur.</p>{activeJobs.length ? <div className="provider-job-stack">{activeJobs.map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} transportModes={transportModes} />)}</div> : <EmptyState title="Aucune livraison en cours" text="Les demandes acceptées seront affichées ici." />}</section>}
 
       {currentView === 'revenus' && <section className="provider-standalone-panel">
         <div className="provider-metric-grid provider-revenue-metrics">
@@ -459,6 +461,8 @@ function CourierProfilePanel() {
           full_name: profile.fullName.trim(),
           phone: profile.phone.trim(),
           transport_modes: profile.transportModes,
+          vehicle_make_model: profile.vehicleMakeModel?.trim() ?? '',
+          vehicle_registration: profile.vehicleRegistration?.trim() ?? '',
         }),
       });
       const saved = mapCourierProfile(raw);
@@ -537,7 +541,12 @@ function CourierProfilePanel() {
         <legend>Moyen de déplacement disponible</legend>
         <label><input type="checkbox" checked={profile.transportModes.includes('motorcycle')} onChange={(event) => toggleTransport('motorcycle', event.target.checked)} /><Bike size={18} /> Moto</label>
         <label><input type="checkbox" checked={profile.transportModes.includes('car')} onChange={(event) => toggleTransport('car', event.target.checked)} /><Car size={18} /> Voiture</label>
+        <label><input type="checkbox" checked={profile.transportModes.includes('bicycle')} onChange={(event) => toggleTransport('bicycle', event.target.checked)} /><Bike size={18} /> Vélo</label>
       </fieldset>
+      <div className="provider-vehicle-fields">
+        <label>Marque et modèle<input maxLength={140} value={profile.vehicleMakeModel ?? ''} onChange={(event) => setProfile((current) => ({ ...current, vehicleMakeModel: event.target.value }))} placeholder="Ex. Yamaha Crypton" /></label>
+        <label>Immatriculation<input maxLength={80} value={profile.vehicleRegistration ?? ''} onChange={(event) => setProfile((current) => ({ ...current, vehicleRegistration: event.target.value }))} placeholder="Si applicable" /></label>
+      </div>
       <button className="button primary" type="submit" disabled={saving || loading || profile.transportModes.length === 0}><Save size={17} />{saving ? 'Enregistrement…' : 'Enregistrer mes informations'}</button>
     </form>
     <div className="provider-courier-documents">
@@ -569,14 +578,23 @@ function EmptyState({ title, text }: { title: string; text: string }) {
   return <div className="provider-empty-state"><PackageCheck size={30} /><strong>{title}</strong><p>{text}</p></div>;
 }
 
-function ProviderJobCard({ job, updating, onTransition, compact = false }: { job: Appointment; updating: boolean; onTransition: (id: string, status: AppointmentStatus) => void; compact?: boolean }) {
+function ProviderJobCard({ job, updating, onTransition, transportModes, compact = false }: { job: Appointment; updating: boolean; onTransition: (id: string, status: AppointmentStatus, transportMode?: CourierTransport) => void; transportModes: CourierTransport[]; compact?: boolean }) {
+  const [selectedTransportMode, setSelectedTransportMode] = useState<CourierTransport | ''>(job.usedTransportMode || '');
+  const chosenTransportMode = selectedTransportMode || transportModes[0] || '';
+  const transportLabels: Record<CourierTransport, string> = { motorcycle: 'Moto', car: 'Voiture', bicycle: 'Vélo' };
   const packageLabel = packageTypeLabel(job.packageType);
   return <article className={compact ? 'provider-job-card compact' : 'provider-job-card'}>
     <div className="provider-job-heading"><div><strong>{job.serviceTitle}</strong><small>#{job.id} · Client : {job.customer}</small></div><StatusBadge status={job.status} /></div>
     <div className="provider-job-details"><span><MapPin size={15} />{job.pickupContactName ? `Départ : ${formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)} · ${job.pickupContactName} · ${job.pickupContactPhone}` : job.address}</span>{job.pickupContactName && <span><MapPin size={15} />Arrivée : {formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)} · {job.recipientName} · {job.recipientPhone}</span>}{job.pickupContactName && <span><PackageCheck size={15} />{packageLabel}</span>}{job.notes && <span>{job.notes}</span>}<span><CalendarDays size={15} />{prettyDate(job.date)} · {job.time}</span></div>
     <div className="provider-job-footer"><strong>{money(job.amount)}</strong><div>
       {job.status === 'pending' && <><button className="button primary small" disabled={updating} onClick={() => onTransition(job.id, 'confirmed')}><Check size={15} />Accepter</button><button className="button danger small" disabled={updating} onClick={() => onTransition(job.id, 'cancelled')}>Refuser</button></>}
-      {job.status === 'confirmed' && <><button className="button primary small" disabled={updating} onClick={() => onTransition(job.id, 'in_progress')}>Démarrer</button><button className="button danger small" disabled={updating} onClick={() => onTransition(job.id, 'cancelled')}>Annuler</button></>}
+      {job.status === 'confirmed' && <>
+        {transportModes.length > 0
+          ? <label className="provider-job-transport"><span>Moyen utilisé</span><select aria-label={`Moyen de déplacement pour la livraison ${job.id}`} value={chosenTransportMode} onChange={(event) => setSelectedTransportMode(event.target.value as CourierTransport)}>{transportModes.map((mode) => <option value={mode} key={mode}>{transportLabels[mode]}</option>)}</select></label>
+          : <Link className="provider-job-profile-link" to="/app/provider/profil">Renseigner un moyen de déplacement</Link>}
+        <button className="button primary small" disabled={updating || !chosenTransportMode} onClick={() => onTransition(job.id, 'in_progress', chosenTransportMode || undefined)}>Démarrer</button>
+        <button className="button danger small" disabled={updating} onClick={() => onTransition(job.id, 'cancelled')}>Annuler</button>
+      </>}
       {job.status === 'in_progress' && <button className="button primary small" disabled={updating} onClick={() => onTransition(job.id, 'completion_requested')}>Demander la confirmation</button>}
       {job.status === 'completion_requested' && <span className="provider-awaiting-confirmation">En attente du client</span>}
     </div></div>

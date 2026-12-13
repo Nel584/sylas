@@ -27,6 +27,16 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   return response.json() as Promise<T>;
 }
 
+export async function fetchAdminDriverPhotoUrl(driverId: string): Promise<string | null> {
+  const token = localStorage.getItem('homeserve_token');
+  if (!token) return null;
+  const response = await fetch(`${API_URL}/admin/drivers/${driverId}/photo`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return null;
+  return URL.createObjectURL(await response.blob());
+}
+
 const durationLabel = (minutes: number) => {
   if (minutes < 60) return `${minutes} min`;
   const hours = minutes / 60;
@@ -289,8 +299,14 @@ export function mapAppointment(raw: Record<string, unknown>): Appointment {
     packageType: (raw.package_type ?? '') as Appointment['packageType'],
     amount: raw.amount == null ? null : Number(raw.amount),
     actualStartAt: raw.actual_start_at ? String(raw.actual_start_at) : null,
+    pickupDepartureWeather: String(raw.pickup_departure_weather ?? ''),
+    deliveryDepartureAt: raw.delivery_departure_at ? String(raw.delivery_departure_at) : null,
+    deliveryDepartureWeather: String(raw.delivery_departure_weather ?? ''),
     actualEndAt: raw.actual_end_at ? String(raw.actual_end_at) : null,
     assignedVehicle: String(raw.assigned_vehicle ?? ''),
+    usedTransportMode: raw.used_transport_mode === 'motorcycle' || raw.used_transport_mode === 'car' || raw.used_transport_mode === 'bicycle'
+      ? raw.used_transport_mode
+      : '',
     isLate: raw.is_late == null ? null : Boolean(raw.is_late),
     driverLocation: mapDriverLocation(raw.driver_location),
     pickupCoordinates: mapGeoCoordinates(raw.pickup_coordinates),
