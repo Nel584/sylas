@@ -1,5 +1,6 @@
 import { Check, UserRound } from 'lucide-react';
 import { useState } from 'react';
+import AccountInfoForm, { EditAccountInfoButton } from '../components/AccountInfoForm';
 import { mobileMoneyOperators, preferredOperatorKey } from '../lib/paymentOptions';
 import { useApp } from '../lib/useApp';
 import type { MobileMoneyOperator } from '../lib/types';
@@ -11,6 +12,7 @@ export default function CustomerProfilePage() {
     return mobileMoneyOperators.some((operator) => operator.id === saved) ? saved as MobileMoneyOperator : '';
   });
   const [saved, setSaved] = useState(false);
+  const [editingInfo, setEditingInfo] = useState(false);
   if (!user) return null;
 
   const savePreference = () => {
@@ -22,8 +24,10 @@ export default function CustomerProfilePage() {
   return <div className="dashboard-page customer-workspace-page">
     <div className="page-heading"><div><span className="eyebrow">Espace client</span><h1>Mon profil</h1><p>Consultez vos informations et choisissez votre opérateur préféré.</p></div></div>
     <section className="panel customer-profile-panel">
-      <div className="customer-profile-heading"><span><UserRound size={25} /></span><div><h2>Informations du compte</h2><p>Les informations ci-dessous sont associées à votre compte Sylas.</p></div></div>
-      <div className="customer-profile-fields"><div><small>Nom affiché</small><strong>{user.name}</strong></div><div><small>Adresse e-mail</small><strong>{user.email}</strong></div><div><small>Type de compte</small><strong>{user.role === 'enterprise' ? 'Entreprise' : 'Particulier'}</strong></div></div>
+      <div className="customer-profile-heading"><span><UserRound size={25} /></span><div><h2>Informations du compte</h2><p>Les informations ci-dessous sont associées à votre compte Sylas.</p></div>{!editingInfo && <EditAccountInfoButton onClick={() => setEditingInfo(true)} />}</div>
+      {editingInfo
+        ? <AccountInfoForm user={user} onCancel={() => setEditingInfo(false)} onSaved={() => setEditingInfo(false)} />
+        : <div className="customer-profile-fields"><div><small>Nom affiché</small><strong>{user.name}</strong></div><div><small>Adresse e-mail</small><strong>{user.email}</strong></div><div><small>Téléphone</small><strong>{user.phone || 'Non renseigné'}</strong></div><div><small>Ville</small><strong>{user.city || 'Non renseignée'}</strong></div><div><small>Type de compte</small><strong>{user.role === 'enterprise' ? 'Entreprise' : 'Particulier'}</strong></div></div>}
     </section>
     <section className="panel customer-profile-panel">
       <h2>Opérateur Mobile Money préféré</h2>

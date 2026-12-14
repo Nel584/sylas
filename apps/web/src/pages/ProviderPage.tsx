@@ -2,6 +2,7 @@ import { ArrowRight, BadgeCheck, Bike, CalendarDays, Car, Check, Clock3, DollarS
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import BrandName from '../components/BrandName';
+import AccountInfoForm, { EditAccountInfoButton } from '../components/AccountInfoForm';
 import StatusBadge from '../components/StatusBadge';
 import { apiRequest, mapCourierProfile, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
@@ -58,6 +59,7 @@ export default function ProviderPage() {
   const [gpsLocation, setGpsLocation] = useState<DriverLocation | null>(null);
   const [transportModes, setTransportModes] = useState<CourierTransport[]>([]);
   const [gpsError, setGpsError] = useState('');
+  const [editingAccountInfo, setEditingAccountInfo] = useState(false);
   const gpsWatchIdRef = useRef<number | null>(null);
   const lastGpsSentAtRef = useRef(0);
   const userId = user?.id;
@@ -404,7 +406,7 @@ export default function ProviderPage() {
       </div>}
 
       {currentView === 'parametres' && <div className="provider-profile-grid">
-        <section className="panel"><PanelTitle icon={UserRound} title="Informations du compte" /><SettingsRow label="Nom et prénom" value={user.name} /><SettingsRow label="Adresse e-mail" value={user.email} /><SettingsRow label="Ville de résidence" value={user.city || 'Non renseignée'} /><SettingsRow label="Langue" value="Français" /><SettingsRow label="Rôle" value={<>Livreur <BrandName /></>} /></section>
+        <section className="panel"><PanelTitle icon={UserRound} title="Informations du compte" actionNode={!editingAccountInfo && <EditAccountInfoButton onClick={() => setEditingAccountInfo(true)} />} />{editingAccountInfo ? <AccountInfoForm user={user} onCancel={() => setEditingAccountInfo(false)} onSaved={() => setEditingAccountInfo(false)} /> : <><SettingsRow label="Nom et prénom" value={user.name} /><SettingsRow label="Adresse e-mail" value={user.email} /><SettingsRow label="Téléphone" value={user.phone || 'Non renseigné'} /><SettingsRow label="Ville de résidence" value={user.city || 'Non renseignée'} /><SettingsRow label="Langue" value="Français" /><SettingsRow label="Rôle" value={<>Livreur <BrandName /></>} /></>}</section>
         <section className="panel"><PanelTitle icon={Settings} title="Sécurité et préférences" /><div className="provider-settings-note"><ShieldCheck size={25} /><div><strong>Compte sécurisé</strong><p>Connectez-vous avec votre adresse e-mail et votre mot de passe. Les préférences avancées et la modification du mot de passe ne sont pas disponibles dans cette version.</p></div></div><Link className="button secondary provider-settings-link" to="/app/provider/aide">Contacter l’assistance <ArrowRight size={17} /></Link></section>
       </div>}
 
@@ -595,8 +597,8 @@ function Metric({ icon: Icon, label, value, detail, to }: { icon: typeof Bike; l
   return to ? <Link className="provider-metric-card" to={to}>{content}</Link> : <article className="provider-metric-card">{content}</article>;
 }
 
-function PanelTitle({ icon: Icon, title, action, actionLabel }: { icon: typeof Bike; title: string; action?: string; actionLabel?: string }) {
-  return <div className="provider-panel-title"><h2><Icon size={21} />{title}</h2>{action && <Link to={action}>{actionLabel} <ArrowRight size={15} /></Link>}</div>;
+function PanelTitle({ icon: Icon, title, action, actionLabel, actionNode }: { icon: typeof Bike; title: string; action?: string; actionLabel?: string; actionNode?: ReactNode }) {
+  return <div className="provider-panel-title"><h2><Icon size={21} />{title}</h2>{action && <Link to={action}>{actionLabel} <ArrowRight size={15} /></Link>}{actionNode}</div>;
 }
 
 function EmptyState({ title, text }: { title: string; text: string }) {
