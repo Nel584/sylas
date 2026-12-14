@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { Analytics, Appointment, AppointmentStatus, Category, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, PackageType, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, CourierTransport, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, PackageType, Service, User } from './types';
 
 interface BookingInput {
   service: Service;
@@ -16,6 +16,7 @@ interface BookingInput {
   destinationDistrict: string;
   destinationAddress: string;
   packageType: PackageType;
+  requestedTransportMode: CourierTransport;
   notes?: string;
 }
 
@@ -43,8 +44,12 @@ interface AdminDeliveryInput {
   date: string;
   time: string;
   address: string;
+  requested_transport_mode: CourierTransport;
   notes?: string;
 }
+
+export type CourierDeliveryEvent = 'pickup_arrival' | 'parcel_collected' | 'delivery_departure' | 'destination_arrival';
+export type CourierIncidentKind = 'accident' | 'panne' | 'colis_endommage' | 'client_absent' | 'autre';
 
 export interface AppContextValue {
   user: User | null;
@@ -69,7 +74,9 @@ export interface AppContextValue {
   openBooking: (service: Service) => void;
   closeBooking: () => void;
   bookService: (input: BookingInput) => Promise<Appointment>;
-  updateAppointment: (id: string, status: AppointmentStatus) => Promise<Appointment>;
+  updateAppointment: (id: string, status: AppointmentStatus, transportMode?: CourierTransport) => Promise<Appointment>;
+  recordDeliveryEvent: (id: string, event: CourierDeliveryEvent) => Promise<Appointment>;
+  reportDeliveryIncident: (id: string, kind: CourierIncidentKind, description: string) => Promise<void>;
   rateAppointment: (id: string, rating: number, comment: string) => Promise<DeliveryRating>;
   createAdminDelivery: (input: AdminDeliveryInput) => Promise<Appointment>;
   createService: (input: ServiceInput) => Promise<Service>;

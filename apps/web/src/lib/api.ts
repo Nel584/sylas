@@ -27,6 +27,16 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   return response.json() as Promise<T>;
 }
 
+export async function fetchAdminDriverPhotoUrl(driverId: string): Promise<string | null> {
+  const token = localStorage.getItem('homeserve_token');
+  if (!token) return null;
+  const response = await fetch(`${API_URL}/admin/drivers/${driverId}/photo`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return null;
+  return URL.createObjectURL(await response.blob());
+}
+
 const durationLabel = (minutes: number) => {
   if (minutes < 60) return `${minutes} min`;
   const hours = minutes / 60;
@@ -154,6 +164,7 @@ export function mapService(raw: Record<string, unknown>): Service {
     durationMinutes,
     duration: durationLabel(durationMinutes),
     provider: String(raw.provider_name ?? 'Livreur Sylas'),
+    transportModes: parseTransportModes(raw.transport_modes),
     verified: Boolean(raw.provider_verified),
     image: String(raw.image_url || fallbackImage),
     description: String(raw.description ?? ''),
@@ -287,10 +298,28 @@ export function mapAppointment(raw: Record<string, unknown>): Appointment {
     destinationDistrict: String(raw.destination_district ?? ''),
     destinationAddress: String(raw.destination_address ?? ''),
     packageType: (raw.package_type ?? '') as Appointment['packageType'],
+    requestedTransportMode: raw.requested_transport_mode === 'motorcycle' || raw.requested_transport_mode === 'car' || raw.requested_transport_mode === 'bicycle'
+      ? raw.requested_transport_mode
+      : '',
     amount: raw.amount == null ? null : Number(raw.amount),
+    pickupDepartureAt: raw.pickup_departure_at ? String(raw.pickup_departure_at) : null,
+    pickupDepartedAt: raw.pickup_departed_at ? String(raw.pickup_departed_at) : null,
+    pickupArrivedAt: raw.pickup_arrived_at ? String(raw.pickup_arrived_at) : null,
+    parcelCollectedAt: raw.parcel_collected_at ? String(raw.parcel_collected_at) : null,
+    deliveryDepartedAt: raw.delivery_departed_at ? String(raw.delivery_departed_at) : null,
+    destinationArrivedAt: raw.destination_arrived_at ? String(raw.destination_arrived_at) : null,
+    parcelHandedOverAt: raw.parcel_handed_over_at ? String(raw.parcel_handed_over_at) : null,
+    scheduledDeadlineAt: raw.scheduled_deadline_at ? String(raw.scheduled_deadline_at) : null,
+    nextDeliveryEvent: raw.next_delivery_event ? String(raw.next_delivery_event) : null,
     actualStartAt: raw.actual_start_at ? String(raw.actual_start_at) : null,
+    pickupDepartureWeather: String(raw.pickup_departure_weather ?? ''),
+    deliveryDepartureAt: raw.delivery_departure_at ? String(raw.delivery_departure_at) : null,
+    deliveryDepartureWeather: String(raw.delivery_departure_weather ?? ''),
     actualEndAt: raw.actual_end_at ? String(raw.actual_end_at) : null,
     assignedVehicle: String(raw.assigned_vehicle ?? ''),
+    usedTransportMode: raw.used_transport_mode === 'motorcycle' || raw.used_transport_mode === 'car' || raw.used_transport_mode === 'bicycle'
+      ? raw.used_transport_mode
+      : '',
     isLate: raw.is_late == null ? null : Boolean(raw.is_late),
     driverLocation: mapDriverLocation(raw.driver_location),
     pickupCoordinates: mapGeoCoordinates(raw.pickup_coordinates),
@@ -341,7 +370,9 @@ export function mapAppointment(raw: Record<string, unknown>): Appointment {
           id: String(inc.id ?? ''),
           title: String(inc.title ?? ''),
           kind: String(inc.kind ?? ''),
+          description: String(inc.description ?? ''),
           startedAt: String(inc.started_at ?? ''),
+          occurredAt: inc.occurred_at ? String(inc.occurred_at) : null,
           endedAt: String(inc.ended_at ?? ''),
           vehicle: String(inc.vehicle ?? ''),
           consequence: String(inc.consequence ?? ''),

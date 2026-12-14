@@ -57,7 +57,11 @@ router.patch('/appointments/:id/operations', async (req, res, next) => {
     const body = z.object({
       amount: z.number().nonnegative().nullable().optional(),
       assigned_vehicle: z.string().trim().max(160).optional(),
+      pickup_departure_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
       actual_start_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
+      pickup_departure_weather: z.string().trim().max(200).optional(),
+      delivery_departure_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
+      delivery_departure_weather: z.string().trim().max(200).optional(),
       actual_end_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/).nullable().optional(),
     }).partial().parse(req.body);
     const { data } = await dataService.patch(`/admin/appointments/${id}/operations/`, body, { headers: { 'X-Admin-Actor': req.user.sub } });
@@ -173,6 +177,7 @@ router.post('/appointments', async (req, res, next) => {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
       address: z.string().trim().min(8).max(500),
+      requested_transport_mode: z.enum(['motorcycle', 'car', 'bicycle']),
       notes: z.string().trim().max(1000).optional().default(''),
     }).parse(req.body);
 
@@ -203,6 +208,7 @@ router.post('/appointments', async (req, res, next) => {
       date: body.date,
       time: body.time,
       address: body.address,
+      requested_transport_mode: body.requested_transport_mode,
       notes: body.notes,
     }, { headers: { 'X-Admin-Actor': req.user.sub } });
 

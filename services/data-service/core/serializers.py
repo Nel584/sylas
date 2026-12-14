@@ -152,13 +152,14 @@ class ServiceSerializer(serializers.ModelSerializer):
     rating = serializers.SerializerMethodField()
     review_count = serializers.SerializerMethodField()
     category_name = serializers.CharField(source='category.name', read_only=True)
+    transport_modes = serializers.SerializerMethodField()
 
     class Meta:
         model = Service
         fields = [
             'id', 'provider', 'provider_name', 'provider_verified', 'rating', 'review_count',
             'category', 'category_name', 'title', 'description', 'city', 'price', 'price_unit',
-            'duration_minutes', 'image_url', 'is_active', 'created_at',
+            'duration_minutes', 'image_url', 'is_active', 'transport_modes', 'created_at',
         ]
         read_only_fields = ['created_at']
 
@@ -184,6 +185,10 @@ class ServiceSerializer(serializers.ModelSerializer):
         profile = self._profile(obj)
         return profile.review_count if profile else 0
 
+    def get_transport_modes(self, obj):
+        profile = self._profile(obj)
+        return list(profile.transport_modes) if profile and profile.transport_modes else []
+
     def validate_provider(self, provider):
         if provider.role != 'provider' or not provider.is_active:
             raise serializers.ValidationError('Services must belong to an active provider account.')
@@ -204,6 +209,12 @@ class MobileMoneyPaymentSerializer(serializers.ModelSerializer):
         ]
 
 class AppointmentSerializer(serializers.ModelSerializer):
+    pickup_departed_at = serializers.DateTimeField(read_only=True)
+    pickup_arrived_at = serializers.DateTimeField(read_only=True)
+    parcel_collected_at = serializers.DateTimeField(read_only=True)
+    delivery_departed_at = serializers.DateTimeField(read_only=True)
+    destination_arrived_at = serializers.DateTimeField(read_only=True)
+    parcel_handed_over_at = serializers.DateTimeField(read_only=True)
     payment = serializers.SerializerMethodField()
     status_history = serializers.SerializerMethodField()
     is_late = serializers.SerializerMethodField()
@@ -220,6 +231,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
     vehicle_summary = serializers.SerializerMethodField()
     customer_rating = serializers.SerializerMethodField()
     incidents = serializers.SerializerMethodField()
+    scheduled_deadline_at = serializers.SerializerMethodField()
+    next_delivery_event = serializers.SerializerMethodField()
     driver_location = serializers.SerializerMethodField()
     pickup_coordinates = serializers.SerializerMethodField()
     destination_coordinates = serializers.SerializerMethodField()
@@ -240,10 +253,18 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'pickup_latitude', 'pickup_longitude', 'pickup_coordinates',
             'recipient_name', 'recipient_phone', 'destination_city', 'destination_district',
             'destination_address', 'destination_latitude', 'destination_longitude', 'destination_coordinates',
-            'package_type', 'status', 'amount', 'payment_operator',
+            'package_type', 'requested_transport_mode', 'status', 'amount', 'payment_operator',
             'payment_phone', 'payment', 'status_history', 'driver_location', 'route_points',
             'vehicle_summary', 'customer_rating', 'incidents',
-            'actual_start_at', 'actual_end_at', 'assigned_vehicle', 'is_late', 'created_at', 'updated_at',
+            'pickup_departed_at', 'pickup_arrived_at', 'parcel_collected_at',
+            'delivery_departed_at', 'destination_arrived_at', 'parcel_handed_over_at',
+            'scheduled_deadline_at', 'next_delivery_event',
+            'pickup_departure_at', 'actual_start_at', 'actual_end_at', 'assigned_vehicle', 'used_transport_mode',
+            'pickup_departure_weather', 'delivery_departure_at', 'delivery_departure_weather',
+            'used_vehicle_make_model', 'used_vehicle_registration', 'used_vehicle_verification_status',
+            'used_vehicle_verified_at', 'used_vehicle_verification_note', 'used_vehicle_document_recorded',
+            'used_driver_license_recorded',
+            'is_late', 'created_at', 'updated_at',
         ]
         read_only_fields = ['amount', 'created_at', 'updated_at']
         extra_kwargs = {
@@ -252,6 +273,41 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'destination_latitude': {'write_only': True, 'required': False, 'allow_null': True},
             'destination_longitude': {'write_only': True, 'required': False, 'allow_null': True},
         }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self.context.get('include_admin_delivery_details'):
+            for field in (
+                'pickup_departed_at', 'pickup_arrived_at', 'parcel_collected_at',
+                'delivery_departed_at', 'destination_arrived_at', 'parcel_handed_over_at',
+                'scheduled_deadline_at', 'incidents',
+            ):
+                data.pop(field, None)
+        return data
+
+    def get_scheduled_deadline_at(self, obj):
+        scheduled_start = timezone.make_aware(datetime.combine(obj.date, obj.time))
+        return (scheduled_start + timedelta(minutes=obj.service.duration_minutes)).isoformat()
+
+    def get_next_delivery_event(self, obj):
+        if obj.status == 'in_progress' and obj.pickup_departed_at is None and obj.pickup_arrived_at is None:
+            return 'pickup_arrival'
+        if obj.status not in {'confirmed', 'in_progress'}:
+            return None
+        events = (
+            ('pickup_departure', 'pickup_departed_at'),
+            ('pickup_arrival', 'pickup_arrived_at'),
+            ('parcel_collected', 'parcel_collected_at'),
+            ('delivery_departure', 'delivery_departed_at'),
+            ('destination_arrival', 'destination_arrived_at'),
+            ('parcel_handed_over', 'parcel_handed_over_at'),
+        )
+        if obj.status == 'in_progress' and obj.pickup_departed_at is None:
+            events = events[2:]
+        for name, field in events:
+            if getattr(obj, field) is None:
+                return name
+        return None
 
     def get_payment(self, obj):
         try:
@@ -304,18 +360,37 @@ class AppointmentSerializer(serializers.ModelSerializer):
         except ProviderProfile.DoesNotExist:
             profile = None
         transport_modes = list(profile.transport_modes) if profile and profile.transport_modes else []
-        registration = (obj.assigned_vehicle or '').strip()
-        if not registration and profile and profile.vehicle_registration:
+        has_delivery_vehicle_snapshot = bool(obj.used_transport_mode)
+        registration = (obj.used_vehicle_registration if has_delivery_vehicle_snapshot else obj.assigned_vehicle or '').strip()
+        if not has_delivery_vehicle_snapshot and not registration and profile and profile.vehicle_registration:
             registration = profile.vehicle_registration.strip()
 
         matched_record = self._vehicle_records_map().get(registration.upper()) if registration else None
         record_data = (matched_record.data or {}) if matched_record else {}
-        make_model = str(record_data.get('make_model', '')).strip() or (profile.vehicle_make_model.strip() if profile else '')
+        make_model = (
+            obj.used_vehicle_make_model.strip()
+            if has_delivery_vehicle_snapshot
+            else str(record_data.get('make_model', '')).strip() or (profile.vehicle_make_model.strip() if profile else '')
+        )
 
-        vehicle_type = transport_modes[0] if len(transport_modes) == 1 else (transport_modes[0] if transport_modes else '')
-        has_vehicle_document = bool(profile and (profile.motorcycle_document or profile.car_document))
-        has_driver_license = bool(profile and profile.driver_license_document)
-        verification_status = profile.vehicle_verification_status if profile else 'unverified'
+        # The driver's profile can list several available vehicle types. Only
+        # the type captured when this delivery started identifies what was used.
+        vehicle_type = obj.used_transport_mode
+        has_vehicle_document = (
+            obj.used_vehicle_document_recorded
+            if has_delivery_vehicle_snapshot
+            else bool(profile and (profile.motorcycle_document or profile.car_document))
+        )
+        has_driver_license = (
+            obj.used_driver_license_recorded
+            if has_delivery_vehicle_snapshot
+            else bool(profile and profile.driver_license_document)
+        )
+        verification_status = (
+            obj.used_vehicle_verification_status or 'unverified'
+            if has_delivery_vehicle_snapshot
+            else profile.vehicle_verification_status if profile else 'unverified'
+        )
 
         return {
             'transport_modes': transport_modes,
@@ -323,8 +398,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'make_model': make_model,
             'registration': registration,
             'verification_status': verification_status,
-            'verified_at': profile.vehicle_verified_at.isoformat() if profile and profile.vehicle_verified_at else None,
-            'verification_note': profile.vehicle_verification_note if profile else '',
+            'verified_at': obj.used_vehicle_verified_at.isoformat() if has_delivery_vehicle_snapshot and obj.used_vehicle_verified_at else (None if has_delivery_vehicle_snapshot else profile.vehicle_verified_at.isoformat() if profile and profile.vehicle_verified_at else None),
+            'verification_note': obj.used_vehicle_verification_note if has_delivery_vehicle_snapshot else (profile.vehicle_verification_note if profile else ''),
             'has_vehicle_document': has_vehicle_document,
             'has_driver_license': has_driver_license,
             'vehicle_state': str(record_data.get('state', '')).strip(),
@@ -349,7 +424,9 @@ class AppointmentSerializer(serializers.ModelSerializer):
                 'id': str(record.id),
                 'title': record.title,
                 'kind': str((record.data or {}).get('kind', '')),
-                'started_at': str((record.data or {}).get('started_at', '')),
+                'description': str((record.data or {}).get('description', '')),
+                'started_at': record.occurred_at.isoformat() if record.occurred_at else str((record.data or {}).get('started_at', '')),
+                'occurred_at': record.occurred_at.isoformat() if record.occurred_at else None,
                 'ended_at': str((record.data or {}).get('ended_at', '')),
                 'vehicle': str((record.data or {}).get('vehicle', '')),
                 'consequence': str((record.data or {}).get('consequence', '')),
@@ -506,8 +583,8 @@ class AdminRecordSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AdminRecord
-        fields = ['id', 'record_type', 'title', 'data', 'appointment_id', 'subject_user_id', 'subject_user_name', 'appointment_reference', 'created_at', 'updated_at']
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        fields = ['id', 'record_type', 'title', 'data', 'appointment_id', 'subject_user_id', 'subject_user_name', 'appointment_reference', 'occurred_at', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'occurred_at', 'created_at', 'updated_at']
 
     def get_appointment_reference(self, obj):
         return str(obj.appointment_id) if obj.appointment_id else ''
@@ -522,7 +599,7 @@ class AdminRecordSerializer(serializers.ModelSerializer):
         if record_type == 'churn' and subject_user is None:
             raise serializers.ValidationError({'subject_user_id': 'Reliez le motif de départ au client concerné.'})
         required_by_type = {
-            'incident': ('kind', 'started_at'),
+            'incident': ('kind',),
             'expense': ('category', 'amount', 'date'),
             'complaint': ('reason', 'status'),
             'vehicle': ('registration', 'availability'),
@@ -535,7 +612,7 @@ class AdminRecordSerializer(serializers.ModelSerializer):
             'rating': ('rating', 'review_count'),
         }
         allowed_by_type = {
-            'incident': {'kind', 'started_at', 'ended_at', 'vehicle', 'consequence', 'cost', 'solution', 'cause', 'cause_confidence'},
+            'incident': {'kind', 'started_at', 'ended_at', 'vehicle', 'description', 'consequence', 'cost', 'solution', 'cause', 'cause_confidence'},
             'expense': {'category', 'amount', 'date', 'description', 'vehicle'},
             'complaint': {'reason', 'status', 'response', 'resolution_hours', 'refund'},
             'vehicle': {'registration', 'make_model', 'state', 'availability', 'service_due', 'replacement'},
@@ -551,6 +628,8 @@ class AdminRecordSerializer(serializers.ModelSerializer):
         if unknown:
             raise serializers.ValidationError({'data': f"Champs non autorisés pour ce type d’enregistrement : {', '.join(sorted(unknown))}."})
         missing = [key for key in required_by_type.get(record_type, ()) if data.get(key) in (None, '')]
+        if record_type == 'incident' and not data.get('started_at') and not getattr(self.instance, 'occurred_at', None):
+            missing.append('started_at')
         if missing:
             raise serializers.ValidationError({'data': {key: 'Ce champ est obligatoire.' for key in missing}})
         if record_type == 'absence':
@@ -607,7 +686,11 @@ class AdminRecordSerializer(serializers.ModelSerializer):
 class AdminAppointmentOperationsInput(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0'), required=False, allow_null=True)
     assigned_vehicle = serializers.CharField(max_length=160, required=False, allow_blank=True)
+    pickup_departure_at = serializers.DateTimeField(required=False, allow_null=True)
     actual_start_at = serializers.DateTimeField(required=False, allow_null=True)
+    pickup_departure_weather = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    delivery_departure_at = serializers.DateTimeField(required=False, allow_null=True)
+    delivery_departure_weather = serializers.CharField(max_length=200, required=False, allow_blank=True)
     actual_end_at = serializers.DateTimeField(required=False, allow_null=True)
 
     def validate(self, attrs):
