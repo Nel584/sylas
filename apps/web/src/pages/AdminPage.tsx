@@ -845,6 +845,29 @@ export default function AdminPage() {
                               </section>
                               <AdminDeliveryTraceEditor delivery={delivery} onSaved={() => setDriversReloadKey((key) => key + 1)} />
                               <section className="admin-delivery-fact">
+                                <h3>Suivi détaillé</h3>
+                                <dl>
+                                  <div><dt>Départ vers le point de récupération</dt><dd>{beninDateTime(delivery.pickupDepartureAt, 'Non enregistré')}</dd></div>
+                                  <div><dt>Météo au départ vers la récupération</dt><dd>{delivery.pickupDepartureWeather || 'Non renseignée'}</dd></div>
+                                  <div><dt>Départ vers la destination</dt><dd>{beninDateTime(delivery.deliveryDepartureAt, 'Non enregistré')}</dd></div>
+                                  <div><dt>Météo au départ vers la destination</dt><dd>{delivery.deliveryDepartureWeather || 'Non renseignée'}</dd></div>
+                                  <div><dt>Respect du délai</dt><dd>{deliveryDeadlineResult(delivery)}</dd></div>
+                                </dl>
+                                <div className="admin-delivery-incidents">
+                                  <strong>Incidents pendant la livraison</strong>
+                                  {delivery.incidents.length ? delivery.incidents.map((incident) => (
+                                    <article key={incident.id}>
+                                      <b>{incident.title}</b>
+                                      <span>{incident.kind || 'Type non précisé'}{incident.startedAt ? ` · Début : ${beninDateTime(incident.startedAt)}` : ''}{incident.endedAt ? ` · Fin : ${beninDateTime(incident.endedAt)}` : ''}</span>
+                                      {incident.description && <p>{incident.description}</p>}
+                                      {incident.consequence && <p>{incident.consequence}</p>}
+                                      {incident.cause && <small>Cause consignée : {incident.cause}</small>}
+                                      {incident.solution && <small>Suite donnée : {incident.solution}</small>}
+                                    </article>
+                                  )) : <span>Aucun incident lié à cette livraison n’est enregistré.</span>}
+                                </div>
+                              </section>
+                              <section className="admin-delivery-fact">
                                 <h3>Point de récupération</h3>
                                 <dl>
                                   <div><dt>Adresse</dt><dd>{formatAddress(delivery.pickupAddress) || 'Non renseignée'}</dd></div>
