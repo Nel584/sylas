@@ -3,24 +3,106 @@ import {
   Clock3, Download, FilePlus2, FileText, MapPin, PackageCheck, Plus, RefreshCw,
   Search, ShieldCheck, Star, Truck, UsersRound, WalletCards, XCircle, Ban, CheckCircle2, Trash2,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BrandName from '../components/BrandName';
 import AdminTrackingView from '../components/AdminTrackingView';
 import StatusBadge from '../components/StatusBadge';
 import { apiRequest, fetchAdminDriverPhotoUrl, mapAdminDriverAssignments, mapAdminUser, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
-import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
+import { formatAddress, money, packageTypeLabel, prettyDate, transportModeLabel } from '../lib/format';
 import { actualDropoffAt, actualPickupAt, beninDateTime, formatDurationBetween, isDeliveryLate, statusEventAt } from '../lib/trackingUtils';
-import type { AdminDriverAssignments, AdminRecord, AdminUser, Appointment, AppointmentStatus, WithdrawalRequest, WithdrawalStatus } from '../lib/types';
+import type { AdminDriverAssignments, AdminRecord, AdminUser, Appointment, AppointmentStatus, CourierTransport, WithdrawalRequest, WithdrawalStatus } from '../lib/types';
 
 type AdminView = 'dashboard' | 'profile' | 'deliveries' | 'deliveryNew' | 'drivers' | 'tracking' | 'payments' | 'analytics' | 'users';
 type PeriodMetrics = { from: string; to: string; total: number; statuses: Record<string, number>; on_time: number; late: number; punctuality_rate: number | null; punctuality_sample: number; failure_rate: number; complaints: number; billed: number; collected: number; outstanding: number; expenses: number; estimated_result: number };
 type PeriodAnalytics = { current_period: PeriodMetrics; previous_period: PeriodMetrics };
+type DriverAuditRow = {
+  id: string;
+  driverKey: string;
+  driverName: string;
+  driverPhone: string | null;
+  reference: string;
+  date: string;
+  status: AppointmentStatus;
+  pickupAddressSummary: string;
+  addressSummary: string;
+  zones: string[];
+  searchText: string;
+  pickupDepartedAt: string | null;
+  pickupArrivedAt: string | null;
+  deliveryDepartedAt: string | null;
+  destinationArrivedAt: string | null;
+  parcelHandedOverAt: string | null;
+  scheduledDeadlineAt: string | null;
+  incidents: Appointment['incidents'];
+  isLocalDemo: boolean;
+};
+
+const localDeliveryExamples: DriverAuditRow[] = [
+  {
+    id: 'local-simu-001', driverKey: 'local-driver-koffi', driverName: 'TEST · Koffi Agossou', driverPhone: '+229 00 00 00 01 · fictif',
+    reference: 'SIMU-001', date: '2026-12-14', status: 'completed',
+    pickupAddressSummary: 'Point de retrait de démonstration · Cotonou', addressSummary: 'Quartier Agla · Cotonou', zones: ['Cotonou'],
+    searchText: 'Koffi Agossou +229 00 00 00 01 SIMU-001 Quartier Agla Cotonou Avenue de démonstration',
+    pickupDepartedAt: '2026-12-14T08:00:00+01:00', pickupArrivedAt: '2026-12-14T08:22:00+01:00',
+    deliveryDepartedAt: '2026-12-14T08:30:00+01:00', destinationArrivedAt: '2026-12-14T09:14:00+01:00',
+    parcelHandedOverAt: '2026-12-14T09:20:00+01:00', scheduledDeadlineAt: '2026-12-14T09:30:00+01:00', incidents: [], isLocalDemo: true,
+  },
+  {
+    id: 'local-simu-002', driverKey: 'local-driver-aicha', driverName: 'TEST · Aïcha Hounkpatin', driverPhone: '+229 00 00 00 02 · fictif',
+    reference: 'SIMU-002', date: '2026-12-13', status: 'completed',
+    pickupAddressSummary: 'Pharmacie de démonstration · Cotonou', addressSummary: 'Quartier Zogbo · Cotonou', zones: ['Cotonou'],
+    searchText: 'Aïcha Hounkpatin +229 00 00 00 02 SIMU-002 Quartier Zogbo Cotonou Pharmacie de démonstration',
+    pickupDepartedAt: '2026-12-13T08:00:00+01:00', pickupArrivedAt: '2026-12-13T08:28:00+01:00',
+    deliveryDepartedAt: '2026-12-13T08:35:00+01:00', destinationArrivedAt: '2026-12-13T10:00:00+01:00',
+    parcelHandedOverAt: '2026-12-13T10:05:00+01:00', scheduledDeadlineAt: '2026-12-13T09:30:00+01:00', incidents: [], isLocalDemo: true,
+  },
+  {
+    id: 'local-simu-003', driverKey: 'local-driver-mariam', driverName: 'TEST · Mariam Soglo', driverPhone: '+229 00 00 00 03 · fictif',
+    reference: 'SIMU-003', date: '2026-12-12', status: 'cancelled',
+    pickupAddressSummary: 'Adresse de démonstration · Cotonou', addressSummary: 'Quartier Fidjrossè · Cotonou', zones: ['Cotonou'],
+    searchText: 'Mariam Soglo +229 00 00 00 03 SIMU-003 Quartier Fidjrossè Cotonou Rue de test',
+    pickupDepartedAt: null, pickupArrivedAt: null, deliveryDepartedAt: null, destinationArrivedAt: null,
+    parcelHandedOverAt: null, scheduledDeadlineAt: '2026-12-12T11:00:00+01:00', incidents: [], isLocalDemo: true,
+  },
+  {
+    id: 'local-simu-004', driverKey: 'local-driver-idrissou', driverName: 'TEST · Idrissou Bio', driverPhone: '+229 00 00 00 04 · fictif',
+    reference: 'SIMU-004', date: '2026-12-14', status: 'in_progress',
+    pickupAddressSummary: 'Marché de test · Cotonou', addressSummary: 'Quartier Cadjèhoun · Cotonou', zones: ['Cotonou'],
+    searchText: 'Idrissou Bio +229 00 00 00 04 SIMU-004 Quartier Cadjèhoun Cotonou Marché de test Panne',
+    pickupDepartedAt: '2026-12-14T10:00:00+01:00', pickupArrivedAt: '2026-12-14T10:18:00+01:00',
+    deliveryDepartedAt: '2026-12-14T10:29:00+01:00', destinationArrivedAt: null,
+    parcelHandedOverAt: null, scheduledDeadlineAt: '2026-12-14T11:00:00+01:00',
+    incidents: [{ id: 'local-incident-004', title: 'Incident de test', kind: 'panne', description: 'Panne fictive signalée pour vérifier l’affichage.', startedAt: '2026-12-14T10:35:00+01:00', occurredAt: '2026-12-14T10:35:00+01:00', endedAt: '', vehicle: '', consequence: '', solution: '', cause: '' }],
+    isLocalDemo: true,
+  },
+  {
+    id: 'local-simu-005', driverKey: 'local-driver-romuald', driverName: 'TEST · Romuald Dossou', driverPhone: '+229 00 00 00 05 · fictif',
+    reference: 'SIMU-005', date: '2026-12-14', status: 'in_progress',
+    pickupAddressSummary: 'Adresse de test · Cotonou', addressSummary: 'Quartier Akassato · Abomey-Calavi', zones: ['Cotonou', 'Abomey-Calavi'],
+    searchText: 'Romuald Dossou +229 00 00 00 05 SIMU-005 Quartier Akassato Abomey-Calavi Cotonou Carrefour de test',
+    pickupDepartedAt: '2026-12-14T09:00:00+01:00', pickupArrivedAt: '2026-12-14T09:20:00+01:00',
+    deliveryDepartedAt: '2026-12-14T09:28:00+01:00', destinationArrivedAt: '2026-12-14T10:05:00+01:00',
+    parcelHandedOverAt: null, scheduledDeadlineAt: '2026-12-14T10:30:00+01:00', incidents: [], isLocalDemo: true,
+  },
+];
+
+function normalizeDriverSearch(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+}
+
+function normalizeDeliveryZone(value: string) {
+  const trimmed = value.trim();
+  const normalized = normalizeDriverSearch(trimmed).replace(/[\s_-]+/g, ' ');
+  if (normalized.includes('abomey') || normalized.includes('calavi')) return 'Abomey-Calavi';
+  if (normalized.includes('cotonou')) return 'Cotonou';
+  return trimmed.replace(/\s+/g, ' ');
+}
 
 const viewCopy: Record<AdminView, { title: string; subtitle: ReactNode }> = {
   dashboard: { title: 'Tableau de bord', subtitle: <>Suivez l’activité réelle de vos livraisons <BrandName />.</> },
-  profile: { title: 'Profil entreprise', subtitle: 'Consultez les informations du compte administrateur connecté.' },
+  profile: { title: 'Profil entreprise', subtitle: 'Consultez le profil de l’espace administrateur Sylas.' },
   deliveries: { title: 'Gestion des livraisons', subtitle: 'Recherchez et gérez les demandes enregistrées sur la plateforme.' },
   deliveryNew: { title: 'Création de livraison', subtitle: 'Créez une demande pour un client déjà inscrit et choisissez un service disponible.' },
   drivers: { title: 'Livreurs affectés', subtitle: 'Consultez les affectations réelles et les livraisons associées.' },
@@ -282,12 +364,15 @@ export default function AdminPage() {
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersReloadKey, setUsersReloadKey] = useState(0);
   const [driverAssignments, setDriverAssignments] = useState<AdminDriverAssignments | null>(null);
-  const [driverRecords, setDriverRecords] = useState<AdminRecord[]>([]);
   const [driversLoading, setDriversLoading] = useState(false);
   const [driversError, setDriversError] = useState('');
   const [driversReloadKey, setDriversReloadKey] = useState(0);
   const [driverSearch, setDriverSearch] = useState('');
   const [driverStatusFilter, setDriverStatusFilter] = useState<'all' | AppointmentStatus>('all');
+  const [driverZoneFilter, setDriverZoneFilter] = useState('all');
+  const [expandedDriverAuditId, setExpandedDriverAuditId] = useState<string | null>(null);
+  const [driverSortOrder, setDriverSortOrder] = useState<'newest' | 'oldest' | 'status'>('newest');
+  const [showLocalDriverExamples, setShowLocalDriverExamples] = useState(false);
   const [updatingUser, setUpdatingUser] = useState<string | null>(null);
   const [userToToggle, setUserToToggle] = useState<AdminUser | null>(null);
   const [userToDelete, setUserToDelete] = useState<AdminUser | null>(null);
@@ -308,6 +393,7 @@ export default function AdminPage() {
     date: tomorrowDate(),
     time: '09:00',
     address: '',
+    requested_transport_mode: 'motorcycle' as CourierTransport,
     notes: '',
   });
 
@@ -343,12 +429,9 @@ export default function AdminPage() {
       setDriversLoading(true);
       setDriversError('');
       try {
-        const [response, records] = await Promise.all([
-          apiRequest<Record<string, unknown>>('/admin/drivers'),
-          apiRequest<AdminRecord[]>('/admin/records'),
-        ]);
+        const response = await apiRequest<Record<string, unknown>>('/admin/drivers');
         const assignments = mapAdminDriverAssignments(response);
-        if (active) { setDriverAssignments(assignments); setDriverRecords(records); }
+        if (active) setDriverAssignments(assignments);
       } catch (reason) {
         if (active) setDriversError(reason instanceof Error ? reason.message : 'Impossible de charger les affectations des livreurs.');
       } finally {
@@ -486,23 +569,52 @@ export default function AdminPage() {
     return [...rows.values()].sort((a, b) => b.jobs.length - a.jobs.length || a.name.localeCompare(b.name));
   }, [appointments]);
 
-  const matchingAssignedDrivers = useMemo(() => {
-    const query = driverSearch.trim().toLocaleLowerCase();
-    return (driverAssignments?.assignedDrivers ?? [])
-      .filter((driver) => !query || `${driver.name} ${driver.phone ?? ''} ${driver.city}`.toLocaleLowerCase().includes(query))
-      .map((driver) => ({
-        ...driver,
-        visibleDeliveries: driver.deliveries.filter((delivery) => driverStatusFilter === 'all' || delivery.status === driverStatusFilter),
-      }))
-      .filter((driver) => driver.visibleDeliveries.length > 0);
-  }, [driverAssignments, driverSearch, driverStatusFilter]);
-  const matchingServiceOnlyDrivers = useMemo(() => {
-    const query = driverSearch.trim().toLocaleLowerCase();
-    return (driverAssignments?.serviceOnlyDrivers ?? [])
-      .filter((driver) => !query || `${driver.name} ${driver.phone ?? ''} ${driver.city}`.toLocaleLowerCase().includes(query));
-  }, [driverAssignments, driverSearch]);
+  const driverZoneOptions = useMemo(() => {
+    const realCities = (driverAssignments?.assignedDrivers ?? []).flatMap((driver) => driver.deliveries.flatMap((delivery) => [delivery.pickupCity, delivery.destinationCity]));
+    const demoCities = showLocalDriverExamples ? localDeliveryExamples.flatMap((row) => row.zones) : [];
+    return [...new Set([...realCities, ...demoCities].filter(Boolean).map(normalizeDeliveryZone))]
+      .sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [driverAssignments, showLocalDriverExamples]);
+
+  useEffect(() => {
+    if (driverZoneFilter !== 'all' && !driverZoneOptions.includes(driverZoneFilter)) setDriverZoneFilter('all');
+  }, [driverZoneFilter, driverZoneOptions]);
+
+  const driverAuditRows = useMemo(() => {
+    const query = normalizeDriverSearch(driverSearch.trim());
+    const realRows: DriverAuditRow[] = (driverAssignments?.assignedDrivers ?? []).flatMap((driver) => driver.deliveries.map((delivery) => ({
+      id: delivery.id,
+      driverKey: driver.id,
+      driverName: driver.name,
+      driverPhone: driver.phone,
+      reference: delivery.id.slice(0, 8).toUpperCase(),
+      date: delivery.date,
+      status: delivery.status,
+      pickupAddressSummary: formatAddress(delivery.pickupAddress, delivery.pickupDistrict, delivery.pickupCity),
+      addressSummary: formatAddress(delivery.destinationAddress || delivery.address, delivery.destinationDistrict, delivery.destinationCity || driver.city),
+      zones: [...new Set([delivery.pickupCity, delivery.destinationCity].filter(Boolean).map(normalizeDeliveryZone))],
+      searchText: [driver.name, driver.phone, driver.city, delivery.id, delivery.serviceTitle, delivery.address, delivery.pickupAddress, delivery.pickupCity, delivery.pickupDistrict, delivery.destinationAddress, delivery.destinationCity, delivery.destinationDistrict].filter(Boolean).join(' '),
+      pickupDepartedAt: delivery.pickupDepartedAt,
+      pickupArrivedAt: delivery.pickupArrivedAt,
+      deliveryDepartedAt: delivery.deliveryDepartedAt,
+      destinationArrivedAt: delivery.destinationArrivedAt,
+      parcelHandedOverAt: delivery.parcelHandedOverAt,
+      scheduledDeadlineAt: delivery.scheduledDeadlineAt,
+      incidents: delivery.incidents,
+      isLocalDemo: false,
+    })));
+    const sourceRows = showLocalDriverExamples ? [...realRows, ...localDeliveryExamples] : realRows;
+    return sourceRows
+      .filter((row) => driverStatusFilter === 'all' || row.status === driverStatusFilter)
+      .filter((row) => driverZoneFilter === 'all' || row.zones.includes(driverZoneFilter))
+      .filter((row) => !query || normalizeDriverSearch(`${row.driverName} ${row.driverPhone ?? ''} ${row.reference} ${row.id} ${row.addressSummary} ${row.searchText}`).includes(query))
+      .sort((a, b) => driverSortOrder === 'status'
+        ? a.status.localeCompare(b.status) || a.date.localeCompare(b.date)
+        : driverSortOrder === 'oldest' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date));
+  }, [driverAssignments, driverSearch, driverStatusFilter, driverZoneFilter, driverSortOrder, showLocalDriverExamples]);
 
   if (!user) return null;
+  const adminDisplayName = user.role === 'admin' ? 'Sylas' : user.name;
 
   const changeDeliveryStatus = async (id: string, status: AppointmentStatus) => {
     setUpdating(id);
@@ -645,7 +757,7 @@ export default function AdminPage() {
   return (
     <div className={`dashboard-page admin-page admin-view-${view}`}>
       {view === 'dashboard'
-        ? <section className="admin-welcome"><div><span className="eyebrow">Espace administrateur <BrandName /></span><h1>Bonjour, {user.name} !</h1><p>{copy.subtitle}</p></div><Link className="button primary" to="/app/admin/deliveries/new"><Plus size={17} /> Créer une livraison</Link></section>
+        ? <section className="admin-welcome"><div><span className="eyebrow">Espace administrateur <BrandName /></span><h1>Bonjour, {adminDisplayName} !</h1><p>{copy.subtitle}</p></div><Link className="button primary" to="/app/admin/deliveries/new"><Plus size={17} /> Créer une livraison</Link></section>
         : <section className="admin-page-hero"><div><span className="eyebrow">Espace administrateur <BrandName /></span><h1>{copy.title}</h1><p>{copy.subtitle}</p></div><img src="/images/sylas-home-courier.png" alt="" /></section>}
 
       {error && <div className="auth-error" role="alert">{error}</div>}
@@ -711,8 +823,8 @@ export default function AdminPage() {
       {view === 'profile' && <div className="admin-profile-grid">
         <section className="panel admin-panel">
           <AdminPanelTitle icon={Building2} title="Informations du compte" />
-          <div className="admin-profile-card"><span className="admin-profile-avatar">{user.avatar}</span><div><h2>{user.name}</h2><span className="admin-verified"><ShieldCheck size={15} /> Accès administrateur</span></div></div>
-          <AdminInfoRow label="Nom du compte" value={user.name} />
+          <div className="admin-profile-card"><span className="admin-profile-avatar">{user.role === 'admin' ? 'SY' : user.avatar}</span><div><h2>{adminDisplayName}</h2><span className="admin-verified"><ShieldCheck size={15} /> Accès administrateur Sylas</span></div></div>
+          <AdminInfoRow label="Nom du compte" value={adminDisplayName} />
           <AdminInfoRow label="Adresse e-mail" value={user.email} />
           <AdminInfoRow label="Ville" value={user.city || 'Non renseignée'} />
           <AdminInfoRow label="Statut du compte" value={user.isActive ? 'Actif' : 'Désactivé'} />
@@ -747,7 +859,16 @@ export default function AdminPage() {
           <AdminPanelTitle icon={FilePlus2} title="Nouvelle demande de livraison" />
           <p className="admin-muted">La commande sera créée pour un client déjà inscrit. Le livreur et le prix seront repris du service choisi.</p>
           <label>Adresse e-mail du client<input type="email" required maxLength={254} value={deliveryForm.customer_email} onChange={(event) => setDeliveryForm({ ...deliveryForm, customer_email: event.target.value })} placeholder="client@exemple.com" /></label>
-          <label>Service à réserver<select required value={deliveryForm.service_id} onChange={(event) => setDeliveryForm({ ...deliveryForm, service_id: event.target.value })}><option value="">Sélectionner un service</option>{services.map((service) => <option key={service.id} value={service.id}>{service.title} · {service.provider} · {money(service.price)}</option>)}</select></label>
+          <label>Service à réserver<select required value={deliveryForm.service_id} onChange={(event) => {
+            const nextService = services.find((service) => service.id === event.target.value);
+            setDeliveryForm({ ...deliveryForm, service_id: event.target.value, requested_transport_mode: nextService?.transportModes[0] ?? deliveryForm.requested_transport_mode });
+          }}><option value="">Sélectionner un service</option>{services.map((service) => <option key={service.id} value={service.id}>{service.title} · {service.provider} · {money(service.price)}</option>)}</select></label>
+          <label>Type de véhicule souhaité<select required value={deliveryForm.requested_transport_mode} onChange={(event) => setDeliveryForm({ ...deliveryForm, requested_transport_mode: event.target.value as CourierTransport })}>
+            {Object.entries(transportModeNames).filter(([mode]) => {
+              const selectedService = services.find((service) => service.id === deliveryForm.service_id);
+              return !selectedService?.transportModes.length || selectedService.transportModes.includes(mode as 'motorcycle' | 'car' | 'bicycle');
+            }).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+          </select></label>
           <div className="admin-form-row"><label>Date<input type="date" required min={tomorrowDate()} value={deliveryForm.date} onChange={(event) => setDeliveryForm({ ...deliveryForm, date: event.target.value })} /></label><label>Heure<input type="time" required value={deliveryForm.time} onChange={(event) => setDeliveryForm({ ...deliveryForm, time: event.target.value })} /></label></div>
           <label>Adresse de livraison<textarea required minLength={8} maxLength={500} rows={3} value={deliveryForm.address} onChange={(event) => setDeliveryForm({ ...deliveryForm, address: event.target.value })} placeholder="Quartier, rue et repères utiles" /></label>
           <label>Instructions complémentaires<textarea maxLength={1000} rows={2} value={deliveryForm.notes} onChange={(event) => setDeliveryForm({ ...deliveryForm, notes: event.target.value })} placeholder="Facultatif" /></label>
@@ -758,7 +879,7 @@ export default function AdminPage() {
           <AdminPanelTitle icon={FileText} title="Récapitulatif" />
           {deliveryForm.service_id ? (() => {
             const service = services.find((item) => item.id === deliveryForm.service_id);
-            return service ? <><div className="admin-summary-line"><span>Service</span><strong>{service.title}</strong></div><div className="admin-summary-line"><span>Livreur associé</span><strong>{service.provider}</strong></div><div className="admin-summary-line"><span>Ville du service</span><strong>{service.city}</strong></div><div className="admin-summary-total"><span>Montant estimé</span><strong>{money(service.price)}</strong></div></> : null;
+            return service ? <><div className="admin-summary-line"><span>Service</span><strong>{service.title}</strong></div><div className="admin-summary-line"><span>Livreur associé</span><strong>{service.provider}</strong></div><div className="admin-summary-line"><span>Véhicule souhaité</span><strong>{transportModeNames[deliveryForm.requested_transport_mode]}</strong></div><div className="admin-summary-line"><span>Ville du service</span><strong>{service.city}</strong></div><div className="admin-summary-total"><span>Montant estimé</span><strong>{money(service.price)}</strong></div></> : null;
           })() : <AdminEmpty text="Choisissez un service pour afficher son livreur et son montant." />}
           <p className="admin-data-note">L’adresse e-mail doit appartenir à un compte client actif. La demande restera en attente de confirmation du livreur.</p>
         </aside>
@@ -767,175 +888,26 @@ export default function AdminPage() {
       {view === 'drivers' && <section className="panel admin-panel">
         <AdminPanelTitle icon={UsersRound} title="Livreurs associés à des livraisons" action="/app/admin/deliveries" actionLabel="Voir les livraisons" />
         <div className="admin-toolbar">
-          <label className="admin-search"><Search size={17} /><input value={driverSearch} onChange={(event) => setDriverSearch(event.target.value)} placeholder="Rechercher un livreur, téléphone ou ville…" /></label>
+          <label className="admin-search"><Search size={17} /><input value={driverSearch} onChange={(event) => setDriverSearch(event.target.value)} placeholder="Livreur, téléphone, référence, adresse ou quartier…" /></label>
+          <select aria-label="Filtrer les livraisons par zone" value={driverZoneFilter} onChange={(event) => setDriverZoneFilter(event.target.value)}>
+            <option value="all">Toutes les zones</option>
+            {driverZoneOptions.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+          </select>
           <select aria-label="Filtrer les livraisons par statut" value={driverStatusFilter} onChange={(event) => setDriverStatusFilter(event.target.value as 'all' | AppointmentStatus)}>
             <option value="all">Tous les statuts</option>
             {Object.entries(statusNames).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
           </select>
+          <select aria-label="Trier les livraisons" value={driverSortOrder} onChange={(event) => setDriverSortOrder(event.target.value as typeof driverSortOrder)}>
+            <option value="newest">Plus récentes</option><option value="oldest">Plus anciennes</option><option value="status">Par statut</option>
+          </select>
           <button className="button secondary small" onClick={() => setDriversReloadKey((key) => key + 1)} disabled={driversLoading}><RefreshCw size={15} /> Actualiser</button>
         </div>
+        <label className="admin-demo-toggle"><input type="checkbox" checked={showLocalDriverExamples} onChange={(event) => setShowLocalDriverExamples(event.target.checked)} /> Afficher les exemples de test (locaux)</label>
+        {showLocalDriverExamples && <p className="admin-data-note admin-demo-note">Les lignes « TEST · SIMU » sont des exemples intégrés à cet affichage uniquement. Elles ne sont pas enregistrées et ne déclenchent aucune livraison, notification ou opération de paiement.</p>}
+        {driverZoneFilter !== 'all' && <div className="admin-driver-zone-count" role="status"><strong>{new Set(driverAuditRows.map((row) => row.driverKey)).size}</strong><span>livreur(s) avec une livraison correspondante à {driverZoneFilter}{showLocalDriverExamples ? ', exemples de test inclus' : ''}.</span></div>}
         {driversLoading ? <AdminEmpty text="Chargement des affectations enregistrées…" />
           : driversError ? <div className="admin-driver-error" role="alert"><p>{driversError}</p><button className="button secondary small" onClick={() => setDriversReloadKey((key) => key + 1)}>Réessayer</button></div>
-            : driverAssignments ? <>
-              <div className="admin-driver-assignment-list">
-                {matchingAssignedDrivers.length ? matchingAssignedDrivers.map((driver) => {
-                  const relatedRecords = driverRecords.filter((record) => record.subject_user_id === driver.id || driver.deliveries.some((delivery) => delivery.id === record.appointment_id));
-                  const deliveryMetrics = [
-                    { label: 'Colis affectés', value: driver.deliveries.length, tone: 'total', icon: <PackageCheck size={16} /> },
-                    { label: 'En cours', value: driver.deliveries.filter((delivery) => delivery.status === 'in_progress').length, tone: 'progress', icon: <Clock3 size={16} /> },
-                    { label: 'Livrées', value: driver.deliveries.filter((delivery) => delivery.status === 'completed').length, tone: 'completed', icon: <CheckCircle2 size={16} /> },
-                    { label: 'En retard', value: driver.deliveries.filter((delivery) => delivery.isLate === true).length, tone: 'late', icon: <Activity size={16} /> },
-                    { label: 'Échouées', value: driver.deliveries.filter((delivery) => delivery.status === 'failed').length, tone: 'failed', icon: <XCircle size={16} /> },
-                  ];
-                  return (
-                    <article className="admin-assigned-driver" key={driver.id}>
-                      <div className="admin-assigned-driver-heading">
-                        <div className="admin-assigned-driver-profile">
-                          <AdminDriverAvatar driverId={driver.id} name={driver.name} hasPhoto={driver.hasPhoto} />
-                          <div>
-                            <strong>{driver.name}</strong>
-                            <span>
-                              {driver.phone ? <a href={`tel:${driver.phone}`}>{driver.phone}</a> : 'Téléphone non renseigné'}
-                              {driver.city ? ` · ${driver.city}` : ''}
-                            </span>
-                            <span className="admin-driver-id">Identifiant : {driver.id}</span>
-                            <span>{driver.rating == null || driver.reviewCount === 0 ? 'Aucun avis enregistré' : `${driver.rating.toFixed(1)} / 5 · ${driver.reviewCount} avis`}</span>
-                          </div>
-                        </div>
-                        <div className="admin-assigned-driver-metrics">
-                          {deliveryMetrics.map((metric) => (
-                            <div className={`admin-assigned-driver-count ${metric.tone}`} key={metric.label}>
-                              <span className="admin-assigned-driver-count-icon">{metric.icon}</span>
-                              <span className="admin-assigned-driver-count-copy"><strong>{metric.value}</strong><small>{metric.label}</small></span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="admin-assigned-deliveries">
-                        {driver.visibleDeliveries.map((delivery) => (
-                          <details className="admin-assigned-delivery" key={delivery.id}>
-                            <summary>
-                              <div><strong>Réf. {delivery.id}</strong><small>{prettyDate(delivery.date)} · {delivery.time}</small></div>
-                              <div><span>Destination</span><strong>{formatAddress(delivery.destinationAddress, delivery.destinationDistrict, delivery.destinationCity) || delivery.address || 'Non renseignée'}</strong></div>
-                              <StatusBadge status={delivery.status} />
-                            </summary>
-                            <div className="admin-delivery-facts">
-                              <section className="admin-delivery-fact">
-                                <h3>Informations du livreur</h3>
-                                <dl>
-                                  <div><dt>Nom et prénom</dt><dd>{driver.name}</dd></div>
-                                  <div><dt>Téléphone</dt><dd>{driver.phone ? <a href={`tel:${driver.phone}`}>{driver.phone}</a> : 'Non renseigné'}</dd></div>
-                                  <div><dt>Identifiant</dt><dd className="admin-break-value">{driver.id}</dd></div>
-                                  <div><dt>Photo</dt><dd>{driver.hasPhoto ? 'Photo du profil affichée dans l’en-tête du livreur' : 'Avatar généré à partir du nom'}</dd></div>
-                                </dl>
-                              </section>
-                              <section className="admin-delivery-fact">
-                                <h3>Moyen de déplacement</h3>
-                                <dl>
-                                  <div><dt>Moyen utilisé pour cette livraison</dt><dd>{delivery.vehicleSummary?.vehicleType ? transportModeNames[delivery.vehicleSummary.vehicleType] ?? delivery.vehicleSummary.vehicleType : 'Non renseigné'}</dd></div>
-                                  <div><dt>Autres moyens déclarés au profil</dt><dd>{delivery.vehicleSummary?.transportModes.length ? delivery.vehicleSummary.transportModes.map((mode) => transportModeNames[mode] ?? mode).join(', ') : 'Aucun moyen déclaré'}</dd></div>
-                                  <div><dt>Marque et modèle</dt><dd>{delivery.vehicleSummary?.makeModel || 'Non renseignés'}</dd></div>
-                                  <div><dt>Immatriculation</dt><dd>{delivery.vehicleSummary?.registration || 'Non renseignée'}</dd></div>
-                                  <div><dt>Vérification enregistrée</dt><dd>{delivery.vehicleSummary?.verificationStatus ? vehicleVerificationNames[delivery.vehicleSummary.verificationStatus] ?? delivery.vehicleSummary.verificationStatus : 'Non renseignée'}</dd></div>
-                                  <div><dt>Vérification effectuée le</dt><dd>{beninDateTime(delivery.vehicleSummary?.verifiedAt, 'Aucune date enregistrée')}</dd></div>
-                                  <div><dt>Justificatifs véhicule / permis</dt><dd>{delivery.vehicleSummary?.hasVehicleDocument ? 'Justificatif véhicule enregistré' : 'Aucun justificatif véhicule enregistré'} · {delivery.vehicleSummary?.hasDriverLicense ? 'Permis enregistré' : 'Aucun permis enregistré'}</dd></div>
-                                  {delivery.vehicleSummary?.verificationNote && <div><dt>Note de vérification</dt><dd>{delivery.vehicleSummary.verificationNote}</dd></div>}
-                                </dl>
-                                <p className="admin-data-note">Les informations ci-dessus reprennent les données enregistrées au démarrage et le statut de vérification déclaré dans le dossier. Elles ne constituent pas une évaluation de fiabilité.</p>
-                              </section>
-                              <AdminDeliveryTraceEditor delivery={delivery} onSaved={() => setDriversReloadKey((key) => key + 1)} />
-                              <section className="admin-delivery-fact">
-                                <h3>Point de récupération</h3>
-                                <dl>
-                                  <div><dt>Adresse</dt><dd>{formatAddress(delivery.pickupAddress) || 'Non renseignée'}</dd></div>
-                                  <div><dt>Quartier et zone</dt><dd>{formatAddress(delivery.pickupDistrict, delivery.pickupCity) || 'Non renseignés'}</dd></div>
-                                  <div><dt>Récupéré le</dt><dd>{beninDatePart(actualPickupAt(delivery), 'Non récupéré')}</dd></div>
-                                  <div><dt>Heure de récupération</dt><dd>{beninTimePart(actualPickupAt(delivery), 'Non récupéré')}</dd></div>
-                                  <div><dt>Personne au départ</dt><dd>{delivery.pickupContactName || 'Non renseignée'}{delivery.pickupContactPhone ? ` · ${delivery.pickupContactPhone}` : ''}</dd></div>
-                                </dl>
-                              </section>
-                              <section className="admin-delivery-fact">
-                                <h3>Point de livraison</h3>
-                                <dl>
-                                  <div><dt>Adresse</dt><dd>{formatAddress(delivery.destinationAddress) || delivery.address || 'Non renseignée'}</dd></div>
-                                  <div><dt>Quartier et zone</dt><dd>{formatAddress(delivery.destinationDistrict, delivery.destinationCity) || 'Non renseignés'}</dd></div>
-                                  <div><dt>Remis le</dt><dd>{beninDatePart(actualDropoffAt(delivery), 'Non livré')}</dd></div>
-                                  <div><dt>Heure de remise</dt><dd>{beninTimePart(actualDropoffAt(delivery), 'Non livré')}</dd></div>
-                                  <div><dt>Destinataire</dt><dd>{delivery.recipientName || 'Non renseigné'}{delivery.recipientPhone ? ` · ${delivery.recipientPhone}` : ''}</dd></div>
-                                </dl>
-                              </section>
-                              <section className="admin-delivery-fact admin-delivery-status-fact">
-                                <h3>État et étapes de la livraison</h3>
-                                <p>Statut actuel : <StatusBadge status={delivery.status} /></p>
-                                {delivery.statusHistory.length ? <ol>{delivery.statusHistory.map((event) => (
-                                  <li key={event.id}>
-                                    <span className="admin-delivery-event-dot" />
-                                    <div><strong>{deliveryEventNames[event.status]}</strong><small>{beninDateTime(event.changedAt)} · {event.changedByName || 'Compte utilisateur'}</small>{event.note && <p>{event.note}</p>}</div>
-                                  </li>
-                                ))}</ol> : <p>Aucun événement de statut n’est enregistré pour cette livraison.</p>}
-                              </section>
-                              <section className="admin-delivery-fact admin-delivery-rating-fact">
-                                <h3>Satisfaction du client</h3>
-                                <dl>
-                                  <div><dt>Note pour cette livraison</dt><dd>{delivery.customerRating ? <span className="admin-delivery-stars">{Array.from({ length: 5 }, (_, index) => <Star key={index} size={15} fill={index < delivery.customerRating!.rating ? 'currentColor' : 'none'} />)} <b>{delivery.customerRating.rating} / 5</b></span> : delivery.status === 'completed' ? 'En attente d’évaluation' : 'En attente de livraison terminée'}</dd></div>
-                                  <div><dt>Moyenne générale du livreur</dt><dd>{driver.rating == null || driver.reviewCount === 0 ? 'Aucune note reçue' : `${driver.rating.toFixed(2)} / 5`}</dd></div>
-                                  <div><dt>Nombre total d’évaluations</dt><dd>{driver.reviewCount}</dd></div>
-                                  <div><dt>Commentaire du client</dt><dd>{delivery.customerRating?.comment || (delivery.customerRating ? 'Aucun commentaire laissé.' : 'Aucun commentaire enregistré.')}</dd></div>
-                                </dl>
-                              </section>
-                            </div>
-                          </details>
-                        ))}
-                      </div>
-                      {relatedRecords.length > 0 && <section className="admin-driver-records" aria-label={`Dossier d’activité de ${driver.name}`}>
-                        <div className="admin-driver-records-heading">
-                          <h3>Dossier d’activité</h3>
-                          <span>{relatedRecords.length} enregistrement{relatedRecords.length === 1 ? '' : 's'}</span>
-                        </div>
-                        <div className="admin-driver-record-list">
-                          {relatedRecords.map((record) => {
-                            const fields = Object.entries(record.data).filter(([, value]) => value != null && value !== '');
-                            return (
-                              <details className="admin-driver-record" key={record.id}>
-                                <summary>
-                                  <span className={`admin-driver-record-type ${record.record_type}`}>{adminRecordTypeNames[record.record_type]}</span>
-                                  <span className="admin-driver-record-summary-copy">
-                                    <strong>{record.title}</strong>
-                                    <small>{record.subject_user_name || (record.appointment_reference ? `Livraison ${record.appointment_reference}` : 'Dossier du livreur')} · {beninDateTimeLabel(record.created_at)}</small>
-                                  </span>
-                                  <span className="admin-driver-record-toggle" aria-hidden="true" />
-                                </summary>
-                                {fields.length > 0 && <dl className="admin-driver-record-fields">
-                                  {fields.map(([key, value]) => (
-                                    <div key={key}>
-                                      <dt>{adminRecordFieldLabel(key)}</dt>
-                                      <dd>{adminRecordFieldValue(key, value)}</dd>
-                                    </div>
-                                  ))}
-                                </dl>}
-                              </details>
-                            );
-                          })}
-                        </div>
-                      </section>}
-                    </article>
-                  );
-                }) : <AdminEmpty text={driverAssignments.assignedDrivers.length ? 'Aucune livraison ne correspond à la recherche et au statut choisis.' : 'Aucune livraison n’est encore affectée à un livreur. Les livreurs ayant publié un service figurent séparément ci-dessous.'} />}
-              </div>
-              <section className="admin-service-only-section">
-                <AdminPanelTitle icon={Truck} title="Livreurs avec services publiés, sans livraison affectée" />
-                {matchingServiceOnlyDrivers.length ? <div className="admin-service-only-list">
-                  {matchingServiceOnlyDrivers.map((driver) => (
-                    <div key={driver.id}>
-                      <strong>{driver.name}</strong>
-                      <span>{driver.phone || 'Téléphone non renseigné'}</span>
-                      <span>{driver.city || 'Zone non renseignée'}</span>
-                      <span>{driver.serviceCount} service(s) actif(s)</span>
-                    </div>
-                  ))}
-                </div> : <AdminEmpty text={driverAssignments.serviceOnlyDrivers.length ? 'Aucun livreur sans affectation ne correspond à la recherche.' : 'Aucun livreur avec service publié sans livraison affectée.'} />}
-              </section>
-            </> : <AdminEmpty text="Chargement des affectations enregistrées…" />}
+            : driverAssignments ? <DriverDeliveryAuditTable rows={driverAuditRows} expandedId={expandedDriverAuditId} onToggleDetails={(id) => setExpandedDriverAuditId((current) => current === id ? null : id)} /> : <AdminEmpty text="Chargement des affectations enregistrées…" />}
         <p className="admin-data-note">Les affectations proviennent de la relation enregistrée sur chaque demande. Les téléphones et villes ne s’affichent que s’ils sont renseignés dans le profil; aucune disponibilité ni position GPS n’est simulée.</p>
       </section>}
 
@@ -1062,6 +1034,66 @@ function AdminEmpty({ text }: { text: string }) {
   return <div className="admin-empty"><PackageCheck size={24} /><span>{text}</span></div>;
 }
 
+function deliveryDelayLabel(delivery: Pick<DriverAuditRow, 'status' | 'parcelHandedOverAt' | 'scheduledDeadlineAt'>) {
+  if (delivery.status === 'cancelled' || delivery.status === 'failed') return 'Non applicable';
+  if (delivery.parcelHandedOverAt && delivery.scheduledDeadlineAt) {
+    const delayMs = new Date(delivery.parcelHandedOverAt).getTime() - new Date(delivery.scheduledDeadlineAt).getTime();
+    if (!Number.isFinite(delayMs)) return '—';
+    if (delayMs <= 0) return 'Respecté';
+    return `Retard de ${Math.ceil(delayMs / 60_000)} min`;
+  }
+  if (['pending', 'confirmed', 'in_progress', 'completion_requested'].includes(delivery.status)) return 'En cours';
+  return '—';
+}
+
+const incidentKindLabels: Record<string, string> = {
+  accident: 'Accident',
+  panne: 'Panne',
+  colis_endommage: 'Colis endommagé',
+  damaged: 'Colis endommagé',
+  client_absent: 'Client absent',
+  autre: 'Autre',
+  other: 'Autre',
+};
+
+function DriverDeliveryAuditTable({ rows, expandedId, onToggleDetails }: { rows: DriverAuditRow[]; expandedId: string | null; onToggleDetails: (id: string) => void }) {
+  if (!rows.length) return <AdminEmpty text="Aucune livraison affectée ne correspond aux filtres." />;
+  return <div className="table-wrap admin-driver-audit-wrap">
+    <table className="admin-table admin-driver-audit-table">
+      <thead><tr>
+        <th>Livreur</th><th>Réf.</th><th>Statut et délai</th><th>Incident</th><th>Actions</th>
+      </tr></thead>
+      <tbody>{rows.map((delivery) => {
+        const detailsOpen = expandedId === delivery.id;
+        const incidentLabel = delivery.incidents.length
+          ? delivery.incidents.map((incident) => incidentKindLabels[incident.kind] ?? (incident.kind || 'Incident')).join(', ')
+          : 'Aucun';
+        return <Fragment key={delivery.id}>
+          <tr className={detailsOpen ? 'driver-audit-row-open' : ''}>
+            <td className={delivery.isLocalDemo ? 'is-demo' : ''}><span className="driver-audit-cell-label">Livreur</span><strong>{delivery.driverName}</strong><small>{delivery.driverPhone ? (delivery.isLocalDemo ? delivery.driverPhone : <a href={`tel:${delivery.driverPhone}`}>{delivery.driverPhone}</a>) : 'Téléphone non renseigné'}</small></td>
+            <td title={delivery.id}><span className="driver-audit-cell-label">Référence</span><strong>{delivery.reference}</strong>{delivery.isLocalDemo && <span className="admin-demo-chip">TEST</span>}</td>
+            <td><span className="driver-audit-cell-label">Statut et délai</span><div className="driver-audit-status"><StatusBadge status={delivery.status} /><span>{deliveryDelayLabel(delivery)}</span></div></td>
+            <td><span className="driver-audit-cell-label">Incident</span>{delivery.incidents.length ? <span className="driver-audit-has-incident">{incidentLabel}</span> : 'Aucun'}</td>
+            <td><span className="driver-audit-cell-label">Informations de livraison</span><button type="button" className="admin-detail-button" aria-expanded={detailsOpen} onClick={() => onToggleDetails(delivery.id)}>{detailsOpen ? '− Détails' : '+ Détails'}</button></td>
+          </tr>
+          {detailsOpen && <tr className="driver-audit-details-row"><td colSpan={5}>
+            <div className="driver-audit-details">
+              <div><span>Livreur</span><strong>{delivery.driverName}</strong><small>{delivery.driverPhone || 'Téléphone non renseigné'}</small></div>
+              <div><span>Référence et date</span><strong>{delivery.reference}</strong><small>{prettyDate(delivery.date)}</small></div>
+              <div><span>Statut et délai prévu</span><strong>{statusNames[delivery.status]}</strong><small>Échéance : {beninDateTime(delivery.scheduledDeadlineAt, 'Pas encore renseignée')}</small><small>Résultat : {deliveryDelayLabel(delivery)}</small></div>
+              <div className="driver-audit-detail-address"><span>Adresse de retrait</span><strong>{delivery.pickupAddressSummary || 'Pas encore renseignée'}</strong></div>
+              <div className="driver-audit-detail-address"><span>Adresse de livraison</span><strong>{delivery.addressSummary || 'Pas encore renseignée'}</strong></div>
+              <div><span>Récupération</span><small>Départ : {beninDateTime(delivery.pickupDepartedAt, '—')}</small><small>Arrivée : {beninDateTime(delivery.pickupArrivedAt, '—')}</small><small>Temps : {formatDurationBetween(delivery.pickupDepartedAt, delivery.pickupArrivedAt)}</small></div>
+              <div><span>Livraison</span><small>Départ : {beninDateTime(delivery.deliveryDepartedAt, '—')}</small><small>Arrivée : {beninDateTime(delivery.destinationArrivedAt, '—')}</small><small>Temps : {formatDurationBetween(delivery.deliveryDepartedAt, delivery.destinationArrivedAt)}</small></div>
+              <div className="driver-audit-detail-incidents"><span>Accident ou incident</span>{delivery.incidents.length ? delivery.incidents.map((incident) => <section key={incident.id}><strong>{incidentKindLabels[incident.kind] ?? incident.kind ?? 'Incident'}</strong><small>Heure : {beninDateTime(incident.occurredAt ?? incident.startedAt ?? null, '—')}</small><small>{incident.description || 'Description non renseignée.'}</small></section>) : <strong>Aucun</strong>}</div>
+            </div>
+          </td></tr>}
+        </Fragment>;
+      })}</tbody>
+    </table>
+  </div>;
+}
+
 function DeliveriesTable({ jobs, onStatusChange, updating, finance = false, onDetails }: { jobs: Appointment[]; onStatusChange: (id: string, status: AppointmentStatus) => void; updating: string | null; finance?: boolean; onDetails?: (job: Appointment) => void }) {
   if (!jobs.length) return <AdminEmpty text="Aucune livraison ne correspond à ces critères." />;
   return <div className="table-wrap"><table className="admin-table"><thead><tr><th>Livraison</th><th>Date et heure</th><th>Client</th><th>{finance ? 'Montant réservé' : 'Livreur'}</th><th>Destination</th><th>Statut</th><th>Action</th></tr></thead><tbody>
@@ -1070,7 +1102,7 @@ function DeliveriesTable({ jobs, onStatusChange, updating, finance = false, onDe
       <td>{prettyDate(job.date)}<small>{job.time}</small></td>
       <td>{job.customer}</td>
       <td>{finance ? money(job.amount) : job.provider}</td>
-      <td>{job.pickupContactName ? <><strong>Départ : {formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)}</strong><small>Remise : {job.pickupContactName} · {job.pickupContactPhone}</small><strong>Arrivée : {formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)}</strong><small>Réception : {job.recipientName} · {job.recipientPhone}</small><small>{packageTypeLabel(job.packageType)}</small>{job.notes && <small>Instructions : {job.notes}</small>}</> : job.address}</td>
+      <td>{job.pickupContactName ? <><strong>Départ : {formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)}</strong><small>Remise : {job.pickupContactName} · {job.pickupContactPhone}</small><strong>Arrivée : {formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)}</strong><small>Réception : {job.recipientName} · {job.recipientPhone}</small><small>{packageTypeLabel(job.packageType)} · Véhicule souhaité : {transportModeLabel(job.requestedTransportMode)}</small>{job.notes && <small>Instructions : {job.notes}</small>}</> : job.address}</td>
       <td><StatusBadge status={job.status} /></td>
       <td><div className="admin-delivery-actions">
         {job.status === 'pending' && <button className="admin-confirm-button" disabled={updating === job.id} onClick={() => onStatusChange(job.id, 'confirmed')}><Check size={14} /> Valider</button>}
@@ -1143,6 +1175,7 @@ function AdminDeliveryDetail({ appointment, onClose, onSaved }: { appointment: A
           <p>Remise au départ : {appointment.pickupContactName || 'Non renseignée'} · {appointment.pickupContactPhone || 'Téléphone non renseigné'}</p>
           <p>Réception à l’arrivée : {appointment.recipientName || 'Non renseignée'} · {appointment.recipientPhone || 'Téléphone non renseigné'}</p>
           {appointment.packageType && <p>Colis : {packageTypeLabel(appointment.packageType)}</p>}
+          {appointment.requestedTransportMode && <p>Véhicule souhaité : {transportModeLabel(appointment.requestedTransportMode)}</p>}
           {appointment.notes && <p>Instructions : {appointment.notes}</p>}
         </article>
         <article>

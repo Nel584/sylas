@@ -5,7 +5,7 @@ import { money } from '../lib/format';
 import { useApp } from '../lib/useApp';
 import { isCustomerRole } from '../lib/roles';
 
-export default function ServiceCard({ service, compact = false }: { service: Service; compact?: boolean }) {
+export default function ServiceCard({ service, compact = false, actionLabel = 'Réserver' }: { service: Service; compact?: boolean; actionLabel?: string }) {
   const { openBooking, authenticated, user, showToast } = useApp();
   const navigate = useNavigate();
 
@@ -34,7 +34,7 @@ export default function ServiceCard({ service, compact = false }: { service: Ser
         <div className="service-meta"><span><Clock size={15} /> {service.duration}</span><span><MapPin size={15} /> {service.city}</span></div>
         <div className="service-card-footer">
           <div><small>Dès</small><strong>{money(service.price)}</strong><span>/ {service.priceUnit}</span></div>
-          <button className="button primary small" onClick={book}>Réserver</button>
+          <button className="button primary small" onClick={book}>{actionLabel}</button>
         </div>
       </div>
     </article>

@@ -239,7 +239,10 @@ class AdminDriverAssignmentsView(APIView):
                 'deliveries': AppointmentSerializer(
                     provider.assigned_appointments,
                     many=True,
-                    context={'vehicle_records_by_reg': vehicle_records_map},
+                    context={
+                        'vehicle_records_by_reg': vehicle_records_map,
+                        'include_admin_delivery_details': True,
+                    },
                 ).data,
             })
 
@@ -421,6 +424,146 @@ class AdminAppointmentOperationsView(APIView):
                 setattr(appointment, field, value)
             appointment.save(update_fields=[*body.validated_data.keys(), 'updated_at'])
         return Response(AppointmentSerializer(appointment, context={'request': request}).data)
+
+
+class ProviderDeliveryEventView(APIView):
+    event_fields = (
+        ('pickup_departure', 'pickup_departed_at'),
+        ('pickup_arrival', 'pickup_arrived_at'),
+        ('parcel_collected', 'parcel_collected_at'),
+        ('delivery_departure', 'delivery_departed_at'),
+        ('destination_arrival', 'destination_arrived_at'),
+        ('parcel_handed_over', 'parcel_handed_over_at'),
+    )
+
+    def post(self, request, appointment_id):
+        body = serializers.Serializer(data=request.data)
+        body.fields['event'] = serializers.ChoiceField(choices=[event for event, _field in self.event_fields])
+        body.fields['transport_mode'] = serializers.ChoiceField(
+            choices=['motorcycle', 'car', 'bicycle'], required=False,
+        )
+        body.is_valid(raise_exception=True)
+        event = body.validated_data['event']
+        actor_id = request.headers.get('X-Provider-Actor')
+        provider = User.objects.filter(pk=actor_id, role='provider', is_active=True).first()
+        if provider is None:
+            return Response({'message': 'Livreur non autorisé.'}, status=status.HTTP_403_FORBIDDEN)
+
+        with transaction.atomic():
+            try:
+                appointment = Appointment.objects.select_for_update().select_related(
+                    'service', 'provider', 'provider__provider_profile', 'customer',
+                ).get(pk=appointment_id)
+            except Appointment.DoesNotExist as exc:
+                raise Http404 from exc
+            if appointment.provider_id != provider.pk:
+                return Response({'message': 'Cette livraison ne vous est pas affectée.'}, status=status.HTTP_403_FORBIDDEN)
+
+            event_index = next(index for index, item in enumerate(self.event_fields) if item[0] == event)
+            prior_fields = [field for _name, field in self.event_fields[:event_index]]
+            field = self.event_fields[event_index][1]
+            if event == 'pickup_arrival' and appointment.status == 'in_progress' and appointment.pickup_departed_at is None:
+                # Legacy active deliveries have no trusted departure event.
+                # Allow recording the next real click while leaving that time blank.
+                prior_fields = []
+            elif appointment.status == 'in_progress' and appointment.pickup_departed_at is None:
+                # Continue legacy deliveries without pretending their departure
+                # timestamp was captured by the new workflow.
+                prior_fields = [prior for prior in prior_fields if prior != 'pickup_departed_at']
+            if any(getattr(appointment, prior) is None for prior in prior_fields):
+                return Response({'message': 'Effectuez d’abord l’étape précédente.'}, status=status.HTTP_409_CONFLICT)
+            if getattr(appointment, field) is not None:
+                return Response({'message': 'Cette étape a déjà été enregistrée.'}, status=status.HTTP_409_CONFLICT)
+
+            now = timezone.now()
+            changed_fields = [field, 'updated_at']
+            if event == 'pickup_departure':
+                if appointment.status != 'confirmed':
+                    return Response({'message': 'La livraison doit être confirmée avant le départ.'}, status=status.HTTP_409_CONFLICT)
+                scheduled_start = timezone.make_aware(datetime.combine(appointment.date, appointment.time))
+                if now < scheduled_start:
+                    return Response({'message': 'Vous ne pouvez pas partir avant l’heure prévue.'}, status=status.HTTP_409_CONFLICT)
+                transport_mode = body.validated_data.get('transport_mode')
+                try:
+                    profile = provider.provider_profile
+                except ProviderProfile.DoesNotExist:
+                    profile = None
+                allowed_modes = list(profile.transport_modes) if profile and profile.transport_modes else []
+                if not transport_mode or transport_mode not in allowed_modes:
+                    return Response({'message': 'Choisissez un moyen de déplacement enregistré dans votre profil.'}, status=status.HTTP_400_BAD_REQUEST)
+                appointment.status = 'in_progress'
+                appointment.actual_start_at = now
+                appointment.used_transport_mode = transport_mode
+                appointment.used_vehicle_make_model = str(profile.vehicle_make_model or '').strip()
+                appointment.used_vehicle_registration = str(profile.vehicle_registration or '').strip()
+                appointment.used_vehicle_verification_status = profile.vehicle_verification_status or 'unverified'
+                appointment.used_vehicle_verified_at = profile.vehicle_verified_at
+                appointment.used_vehicle_verification_note = str(profile.vehicle_verification_note or '').strip()
+                appointment.used_vehicle_document_recorded = bool(profile.motorcycle_document or profile.car_document)
+                appointment.used_driver_license_recorded = bool(profile.driver_license_document)
+                changed_fields.extend([
+                    'status', 'actual_start_at', 'used_transport_mode', 'used_vehicle_make_model',
+                    'used_vehicle_registration', 'used_vehicle_verification_status', 'used_vehicle_verified_at',
+                    'used_vehicle_verification_note', 'used_vehicle_document_recorded', 'used_driver_license_recorded',
+                ])
+            elif appointment.status != 'in_progress':
+                return Response({'message': 'Cette étape n’est disponible que pendant une livraison en cours.'}, status=status.HTTP_409_CONFLICT)
+
+            setattr(appointment, field, now)
+            if event == 'parcel_handed_over':
+                appointment.status = 'completion_requested'
+                appointment.actual_end_at = now
+                changed_fields.extend(['status', 'actual_end_at'])
+            appointment.save(update_fields=list(dict.fromkeys(changed_fields)))
+            if event in {'pickup_departure', 'parcel_handed_over'}:
+                AppointmentStatusHistory.objects.create(
+                    appointment=appointment,
+                    status=appointment.status,
+                    changed_by=provider,
+                )
+
+        next_event = next(
+            (name for name, event_field in self.event_fields if getattr(appointment, event_field) is None),
+            None,
+        )
+        return Response({'event': event, 'next_event': next_event, 'status': appointment.status})
+
+
+class ProviderDeliveryIncidentView(APIView):
+    INCIDENT_KINDS = {
+        'accident', 'panne', 'colis_endommage', 'client_absent', 'autre',
+    }
+
+    def post(self, request, appointment_id):
+        body = serializers.Serializer(data=request.data)
+        body.fields['kind'] = serializers.ChoiceField(choices=sorted(self.INCIDENT_KINDS))
+        body.fields['description'] = serializers.CharField(max_length=2000, allow_blank=False, trim_whitespace=True)
+        body.is_valid(raise_exception=True)
+        actor_id = request.headers.get('X-Provider-Actor')
+        provider = User.objects.filter(pk=actor_id, role='provider', is_active=True).first()
+        if provider is None:
+            return Response({'message': 'Livreur non autorisé.'}, status=status.HTTP_403_FORBIDDEN)
+
+        with transaction.atomic():
+            try:
+                appointment = Appointment.objects.select_for_update().get(pk=appointment_id)
+            except Appointment.DoesNotExist as exc:
+                raise Http404 from exc
+            if appointment.provider_id != provider.pk:
+                return Response({'message': 'Cette livraison ne vous est pas affectée.'}, status=status.HTTP_403_FORBIDDEN)
+            AdminRecord.objects.create(
+                record_type='incident',
+                title=f"Incident livreur : {body.validated_data['kind']}",
+                data={
+                    'kind': body.validated_data['kind'],
+                    'description': body.validated_data['description'],
+                },
+                occurred_at=timezone.now(),
+                appointment=appointment,
+                subject_user=provider,
+                created_by=provider,
+            )
+        return Response({'recorded': True}, status=status.HTTP_201_CREATED)
 
 
 def _delete_admin_managed_users(users):
@@ -794,7 +937,9 @@ class AdminTrackingView(APIView):
         ).select_related('appointment', 'subject_user')
 
         return Response({
-            'deliveries': AppointmentSerializer(deliveries, many=True).data,
+            'deliveries': AppointmentSerializer(
+                deliveries, many=True, context={'include_admin_delivery_details': True},
+            ).data,
             'drivers': driver_rows,
             'records': AdminRecordSerializer(records, many=True).data,
         })
@@ -1004,6 +1149,12 @@ class AppointmentViewSet(viewsets.ModelViewSet):
     ).prefetch_related('location_points', 'status_history__changed_by', 'admin_records')
     serializer_class = AppointmentSerializer
     filterset_fields = ['customer', 'provider', 'status', 'date']
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if self.request.query_params.get('include_admin_delivery_details') == 'true':
+            context['include_admin_delivery_details'] = True
+        return context
 
 class CustomerPaymentListView(APIView):
     def get(self, request):

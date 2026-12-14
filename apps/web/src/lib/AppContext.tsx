@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import type { Analytics, Appointment, AppointmentStatus, Category, CourierTransport, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, Service, User } from './types';
 import { apiRequest, mapAnalytics, mapAppointment, mapCategory, mapMobileMoneyPayment, mapService, mapUser } from './api';
 import { AppContext } from './appContextState';
-import type { RegistrationInput } from './appContextState';
+import type { CourierDeliveryEvent, CourierIncidentKind, RegistrationInput } from './appContextState';
 import { statusLabel } from './format';
 
 interface BookingInput {
@@ -21,6 +21,7 @@ interface BookingInput {
   destinationDistrict: string;
   destinationAddress: string;
   packageType: 'document' | 'small' | 'medium' | 'large';
+  requestedTransportMode: CourierTransport;
   notes?: string;
 }
 
@@ -41,6 +42,7 @@ interface AdminDeliveryInput {
   date: string;
   time: string;
   address: string;
+  requested_transport_mode: CourierTransport;
   notes?: string;
 }
 
@@ -254,6 +256,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     destinationDistrict,
     destinationAddress,
     packageType,
+    requestedTransportMode,
     notes = '',
   }: BookingInput) => {
     const raw = await apiRequest<Record<string, unknown>>('/appointments', {
@@ -273,6 +276,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         destination_district: destinationDistrict,
         destination_address: destinationAddress,
         package_type: packageType,
+        requested_transport_mode: requestedTransportMode,
         notes,
       }),
     });
@@ -299,6 +303,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     showToast(`Le statut de la livraison est maintenant : ${statusLabel(status).toLocaleLowerCase()}.`);
     return updated;
+  };
+
+  const recordDeliveryEvent = async (id: string, event: CourierDeliveryEvent): Promise<Appointment> => {
+    const raw = await apiRequest<Record<string, unknown>>(`/appointments/${id}/events`, {
+      method: 'POST',
+      body: JSON.stringify({ event }),
+    });
+    const updated = mapAppointment(raw);
+    setAppointments((current) => current.map((item) => item.id === id ? updated : item));
+    showToast('Étape de livraison enregistrée.');
+    return updated;
+  };
+
+  const reportDeliveryIncident = async (id: string, kind: CourierIncidentKind, description: string) => {
+    await apiRequest<Record<string, unknown>>(`/appointments/${id}/incidents`, {
+      method: 'POST',
+      body: JSON.stringify({ kind, description }),
+    });
+    showToast('Incident transmis à l’administration.');
   };
 
   const rateAppointment = async (id: string, rating: number, comment: string): Promise<DeliveryRating> => {
@@ -370,6 +393,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     closeBooking: () => setSelectedService(null),
     bookService,
     updateAppointment,
+    recordDeliveryEvent,
+    reportDeliveryIncident,
     rateAppointment,
     createAdminDelivery,
     createService,

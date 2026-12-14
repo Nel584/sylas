@@ -64,11 +64,12 @@ Supported query parameters are passed to the data service, including `search`, `
   "destination_district": "Zogbo",
   "destination_address": "Rue des Palmiers",
   "package_type": "small",
+  "requested_transport_mode": "motorcycle",
   "notes": "Appeler à l’arrivée."
 }
 ```
 
-`package_type` accepts `document`, `small`, `medium` or `large`. The pickup and destination contact details, city, district and address are validated separately; the two addresses must differ. The authenticated customer or enterprise identity and service provider are derived by the gateway, not accepted from the request body. Customers and enterprises can only read or update the status of their own appointments; providers see appointments assigned to them, and administrators can manage platform appointments.
+`package_type` accepts `document`, `small`, `medium` or `large`. `requested_transport_mode` is required and accepts `motorcycle`, `bicycle` or `car`; it records the customer’s vehicle preference separately from the vehicle the provider actually uses. The pickup and destination contact details, city, district and address are validated separately; the two addresses must differ. The authenticated customer or enterprise identity and service provider are derived by the gateway, not accepted from the request body. Customers and enterprises can only read or update the status of their own appointments; providers see appointments assigned to them, and administrators can manage platform appointments.
 
 The created appointment starts with status `pending`; its UUID `id` is the request reference. Since the current service tariffs do not calculate a reliable route-based price, its `amount` is `null` until confirmed and the provider must confirm the price before pickup. This request does not create a payment or claim that money was collected. The provider receives the delivery contact and route details needed to execute it.
 
@@ -85,6 +86,8 @@ cancelled -> terminal
 
 Customers may cancel only their own pending or confirmed appointment, and may mark a visit completed only from `completion_requested`. Providers may confirm, start, request completion or cancel only appointments assigned to them. Administrators can confirm pending appointments, cancel pending or confirmed appointments, and validate completion requests; they cannot start technician work or change other statuses. The gateway derives `customer_id`, `provider_id` and amount instead of trusting browser input.
 
+For deliveries, the assigned provider records route milestones through the server. `POST /appointments/:id/events` accepts `pickup_departure`, `pickup_arrival`, `parcel_collected`, `delivery_departure`, `destination_arrival` and `parcel_handed_over` in order. The existing status route also records departure and handover when the provider uses the corresponding status actions. `POST /appointments/:id/incidents` stores a provider-reported incident in the existing incident register. The server validates the authenticated provider against the assigned provider and supplies event timestamps; clients cannot submit event times.
+
 ## Payments
 
 - `GET /payments` — customer- or enterprise-only list of the authenticated user's Mobile Money transactions, including reference, delivery, amount, operator, masked phone, status, and receipt URL when available.
@@ -95,7 +98,7 @@ Transactions remain `pending` until a payment provider securely confirms them. N
 
 - `GET /admin/analytics` — admin-only marketplace aggregates.
 - `GET /admin/users` — admin-only list of customer, provider and enterprise accounts (admin accounts are excluded).
-- `GET /admin/drivers` — admin-only list of providers grouped into those with persisted appointment assignments and those with active services but no assigned appointment. Assigned appointments include their reference, schedule, destination and status; phone and city come from the provider account profile.
+- `GET /admin/drivers` — admin-only assigned-delivery data with driver name and phone, server-recorded route times, scheduled deadline, and linked incidents. These details are returned through admin-authorized endpoints only. Existing deliveries with no recorded event stay blank; the migration does not backfill timestamps.
 - `PATCH /admin/users/:id/status` — admin-only reversible account activation toggle.
 - `DELETE /admin/users/:id` — admin-only permanent deletion of a customer, provider or enterprise account and its linked appointments, services and withdrawal requests. Administrator accounts cannot be deleted.
 - `DELETE /admin/users/delete-all` — admin-only permanent deletion of all customer, provider and enterprise accounts and their linked data. Administrator accounts are retained; the response includes `deleted_count`.

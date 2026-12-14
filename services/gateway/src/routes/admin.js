@@ -177,6 +177,7 @@ router.post('/appointments', async (req, res, next) => {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
       address: z.string().trim().min(8).max(500),
+      requested_transport_mode: z.enum(['motorcycle', 'car', 'bicycle']),
       notes: z.string().trim().max(1000).optional().default(''),
     }).parse(req.body);
 
@@ -207,6 +208,7 @@ router.post('/appointments', async (req, res, next) => {
       date: body.date,
       time: body.time,
       address: body.address,
+      requested_transport_mode: body.requested_transport_mode,
       notes: body.notes,
     }, { headers: { 'X-Admin-Actor': req.user.sub } });
 

@@ -2,7 +2,7 @@ import { ArrowRight, Bike, CalendarDays, CheckCircle2, MapPin, PackageCheck, Sea
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import StatusBadge from '../components/StatusBadge';
-import { formatAddress, money, packageTypeLabel, prettyDate, statusLabel } from '../lib/format';
+import { formatAddress, money, packageTypeLabel, prettyDate, statusLabel, transportModeLabel } from '../lib/format';
 import { mobileMoneyStatusLabels } from '../lib/paymentOptions';
 import { useApp } from '../lib/useApp';
 import type { Appointment, AppointmentStatus } from '../lib/types';
@@ -98,6 +98,7 @@ export default function AppointmentsPage() {
           <div><small>Arrivée · Personne qui reçoit</small><strong>{selected.recipientName} · {selected.recipientPhone}</strong></div>
           <div><small>Adresse d’arrivée</small><strong>{formatAddress(selected.destinationAddress, selected.destinationDistrict, selected.destinationCity)}</strong></div>
           <div><small>Type de colis</small><strong>{packageTypeLabel(selected.packageType)}</strong></div>
+          <div><small>Véhicule souhaité</small><strong>{transportModeLabel(selected.requestedTransportMode)}</strong></div>
         </> : <div><small>Adresse de livraison</small><strong>{selected.address}</strong></div>}
         <div><small>Livreur assigné</small><strong>{selected.provider}</strong></div>
         <div><small>Montant</small><strong>{money(selected.amount)}</strong></div>

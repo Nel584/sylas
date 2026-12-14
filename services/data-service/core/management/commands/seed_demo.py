@@ -14,7 +14,7 @@ class Command(BaseCommand):
 
         admin, _ = User.objects.update_or_create(
             email='admin@homeserve.local',
-            defaults={'name': 'Sara Malik', 'password_hash': password_hash, 'role': 'admin', 'city': 'Karachi', 'is_active': True},
+            defaults={'name': 'Sylas', 'password_hash': password_hash, 'role': 'admin', 'city': 'Karachi', 'is_active': True},
         )
         provider, _ = User.objects.update_or_create(
             email='provider@homeserve.local',

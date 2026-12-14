@@ -16,6 +16,8 @@ export default function DashboardLayout() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const navigate = useNavigate();
   if (!user) return null;
+  const displayUserName = user.role === 'admin' ? 'Sylas' : user.name;
+  const displayAvatar = user.role === 'admin' ? 'SY' : user.avatar;
   const mobileViewport = window.matchMedia('(max-width: 900px)').matches;
   const isEnterprise = user.role === 'enterprise';
   const customerWorkspace = isCustomerRole(user.role) && !isEnterprise;
@@ -73,7 +75,7 @@ export default function DashboardLayout() {
   return (
     <div className={`${user.role === 'provider' ? 'dashboard-shell provider-shell' : user.role === 'admin' || isEnterprise ? `dashboard-shell admin-shell${isEnterprise ? ' enterprise-shell' : ''}` : 'dashboard-shell'}${collapsibleWorkspace && sidebarCollapsed ? user.role === 'provider' ? ' provider-sidebar-collapsed' : ' admin-sidebar-collapsed' : ''}`}>
       <aside className={open ? 'dashboard-sidebar open' : 'dashboard-sidebar'}>
-        <div className="sidebar-top"><Logo light /><button className="mobile-menu" onClick={() => setOpen(false)} aria-label="Fermer le menu"><X /></button></div>
+        <div className="sidebar-top"><Logo light={user.role !== 'admin'} /><button className="mobile-menu" onClick={() => setOpen(false)} aria-label="Fermer le menu"><X /></button></div>
         {user.role !== 'provider' && <div className="workspace-chip"><span className="avatar">{user.avatar}</span><div><strong>{user.name}</strong><small>{isEnterprise ? 'Espace entreprise' : customerWorkspace ? 'Espace client' : 'Administration'}</small></div></div>}
         <nav className="sidebar-nav">
           <span className="sidebar-label">{user.role === 'provider' ? 'Mon espace livreur' : isEnterprise ? 'Espace entreprise' : 'Mon espace'}</span>
@@ -97,13 +99,12 @@ export default function DashboardLayout() {
               </button>
               {notificationsOpen && <div className="provider-notification-menu"><strong>Notifications</strong>{notifications.length ? notifications.slice(0, 5).map((notification) => <div key={notification.id}><b>{notification.title}</b><span>{notification.message}</span><small>{notification.time}</small></div>) : <p>Aucune notification pour le moment.</p>}</div>}
             </div>
-            {user.role === 'admin' && <Link className="admin-workspace-button" to="/app/admin" aria-label="Accéder au tableau de bord administrateur" title="Espace administrateur"><Building2 size={18} /><span>Espace admin</span></Link>}
             {user.role === 'provider'
               ? <div className="provider-account-wrap">
                   <button className="provider-user-chip" onClick={() => setAccountMenuOpen((value) => !value)} aria-expanded={accountMenuOpen} aria-label="Options du compte"><span className="avatar small">{user.avatar}</span><span><strong>{user.name}</strong><small>Livreur <BrandName /></small></span><ChevronDown size={16} /></button>
                   {accountMenuOpen && <div className="provider-account-menu"><Link to="/app/provider/profil" onClick={() => setAccountMenuOpen(false)}><UserRound size={16} /> Mon profil</Link><Link to="/app/provider/parametres" onClick={() => setAccountMenuOpen(false)}><Settings size={16} /> Paramètres</Link><button onClick={() => { setAccountMenuOpen(false); setLogoutConfirmOpen(true); }}><LogOut size={16} /> Se déconnecter</button></div>}
                 </div>
-              : <><div className="provider-user-chip"><span className="avatar small">{user.avatar}</span><span><strong>{user.name}</strong><small>{isEnterprise ? 'Entreprise' : user.role}</small></span></div><button className="provider-profile-menu" onClick={() => setLogoutConfirmOpen(true)} aria-label="Options du compte"><LogOut size={17} /></button></>}
+              : <><div className="provider-user-chip"><span className="avatar small">{displayAvatar}</span><span><strong>{displayUserName}</strong><small>{user.role === 'admin' ? 'Espace admin' : isEnterprise ? 'Entreprise' : user.role}</small></span></div><button className="provider-profile-menu" onClick={() => setLogoutConfirmOpen(true)} aria-label="Options du compte"><LogOut size={17} /></button></>}
           </div>
         </header>
         <main className="dashboard-content">
