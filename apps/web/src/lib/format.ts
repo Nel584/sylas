@@ -1,6 +1,6 @@
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import type { PackageType } from './types';
+import type { CourierTransport, PackageType } from './types';
 
 export const money = (value: number | null | undefined) => value == null
   ? 'À confirmer'
@@ -24,6 +24,16 @@ const packageTypeLabels: Record<PackageType, string> = {
 
 export const packageTypeLabel = (packageType: PackageType | '') => packageType
   ? packageTypeLabels[packageType]
+  : 'Non précisé';
+
+const transportModeLabels: Record<CourierTransport, string> = {
+  motorcycle: 'Moto',
+  bicycle: 'Vélo',
+  car: 'Voiture',
+};
+
+export const transportModeLabel = (mode: CourierTransport | '') => mode
+  ? transportModeLabels[mode]
   : 'Non précisé';
 
 export const prettyDate = (date: string) => format(parseISO(date), 'EEE d MMM yyyy', { locale: fr });

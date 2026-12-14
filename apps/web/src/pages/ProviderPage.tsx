@@ -6,7 +6,7 @@ import StatusBadge from '../components/StatusBadge';
 import { apiRequest, mapCourierProfile, mapWithdrawalRequest } from '../lib/api';
 import { useApp } from '../lib/useApp';
 import { supportEmail } from '../lib/contactInfo';
-import { formatAddress, money, packageTypeLabel, prettyDate } from '../lib/format';
+import { formatAddress, money, packageTypeLabel, prettyDate, transportModeLabel } from '../lib/format';
 import type { Appointment, AppointmentStatus, CourierDocumentKind, CourierProfile, CourierTransport, DriverLocation, WithdrawalRequest } from '../lib/types';
 
 const emptyService = {
@@ -39,7 +39,7 @@ export default function ProviderPage() {
   const { pathname } = useLocation();
   const view = (pathname.split('/').filter(Boolean).pop() || 'dashboard') as ProviderView;
   const currentView: ProviderView = view in viewCopy ? view : 'dashboard';
-  const { user, appointments, providerServices, categories, loading, updateAppointment, createService, showToast } = useApp();
+  const { user, appointments, providerServices, categories, loading, updateAppointment, recordDeliveryEvent, reportDeliveryIncident, createService, showToast } = useApp();
   const [updating, setUpdating] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [showServiceForm, setShowServiceForm] = useState(false);
@@ -219,6 +219,31 @@ export default function ProviderPage() {
     }
   };
 
+  const recordEvent = async (id: string, event: 'pickup_arrival' | 'parcel_collected' | 'delivery_departure' | 'destination_arrival') => {
+    setUpdating(id);
+    setError('');
+    try {
+      await recordDeliveryEvent(id, event);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Impossible d’enregistrer cette étape.');
+    } finally {
+      setUpdating(null);
+    }
+  };
+
+  const reportIncident = async (id: string, kind: 'accident' | 'panne' | 'colis_endommage' | 'client_absent' | 'autre', description: string) => {
+    setUpdating(id);
+    setError('');
+    try {
+      await reportDeliveryIncident(id, kind, description);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Impossible de transmettre l’incident.');
+      throw reason;
+    } finally {
+      setUpdating(null);
+    }
+  };
+
   const submitService = async (event: FormEvent) => {
     event.preventDefault();
     setSavingService(true);
@@ -282,7 +307,7 @@ export default function ProviderPage() {
           <div className="provider-dashboard-grid">
             <section className="panel provider-list-panel">
               <PanelTitle icon={Bike} title="Courses disponibles" action="/app/provider/courses" actionLabel="Voir toutes les courses" />
-              {pendingJobs.length ? <div className="provider-job-stack">{pendingJobs.slice(0, 3).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} transportModes={transportModes} compact />)}</div> : <EmptyState title="Aucune nouvelle course" text="Les demandes qui vous sont attribuées apparaîtront ici." />}
+              {pendingJobs.length ? <div className="provider-job-stack">{pendingJobs.slice(0, 3).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} onRecordEvent={recordEvent} onReportIncident={reportIncident} transportModes={transportModes} compact />)}</div> : <EmptyState title="Aucune nouvelle course" text="Les demandes qui vous sont attribuées apparaîtront ici." />}
             </section>
             <div className="provider-dashboard-side">
               <section className="panel provider-location-card">
@@ -300,7 +325,7 @@ export default function ProviderPage() {
               </section>
               <section className="panel provider-list-panel">
                 <PanelTitle icon={PackageCheck} title="Livraison en cours" action="/app/provider/livraisons" actionLabel="Voir mes livraisons" />
-                {activeJobs.length ? <div className="provider-job-stack">{activeJobs.slice(0, 2).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} transportModes={transportModes} compact />)}</div> : <EmptyState title="Aucune livraison en cours" text="Vos courses acceptées s’afficheront ici." />}
+                {activeJobs.length ? <div className="provider-job-stack">{activeJobs.slice(0, 2).map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} onRecordEvent={recordEvent} onReportIncident={reportIncident} transportModes={transportModes} compact />)}</div> : <EmptyState title="Aucune livraison en cours" text="Vos courses acceptées s’afficheront ici." />}
               </section>
             </div>
           </div>
@@ -343,9 +368,9 @@ export default function ProviderPage() {
         </>
       )}
 
-      {currentView === 'courses' && <section className="panel provider-standalone-panel"><PanelTitle icon={Bike} title="Courses disponibles" /><p className="provider-panel-intro">Acceptez une demande pour commencer la course. Les changements de statut sont enregistrés sur votre compte.</p><label className="provider-course-search"><Search size={18} /><input value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} placeholder="Rechercher une course, un client ou une adresse…" /></label>{visiblePendingJobs.length ? <div className="provider-job-stack">{visiblePendingJobs.map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} transportModes={transportModes} />)}</div> : <EmptyState title={loading ? 'Chargement des demandes…' : pendingJobs.length ? 'Aucun résultat' : 'Aucune course disponible'} text={pendingJobs.length ? 'Essayez un autre terme de recherche.' : 'Les nouvelles demandes qui vous sont attribuées apparaîtront ici.'} />}</section>}
+      {currentView === 'courses' && <section className="panel provider-standalone-panel"><PanelTitle icon={Bike} title="Courses disponibles" /><p className="provider-panel-intro">Acceptez une demande pour commencer la course. Les changements de statut sont enregistrés sur votre compte.</p><label className="provider-course-search"><Search size={18} /><input value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} placeholder="Rechercher une course, un client ou une adresse…" /></label>{visiblePendingJobs.length ? <div className="provider-job-stack">{visiblePendingJobs.map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} onRecordEvent={recordEvent} onReportIncident={reportIncident} transportModes={transportModes} />)}</div> : <EmptyState title={loading ? 'Chargement des demandes…' : pendingJobs.length ? 'Aucun résultat' : 'Aucune course disponible'} text={pendingJobs.length ? 'Essayez un autre terme de recherche.' : 'Les nouvelles demandes qui vous sont attribuées apparaîtront ici.'} />}</section>}
 
-      {currentView === 'livraisons' && <section className="panel provider-standalone-panel"><PanelTitle icon={PackageCheck} title="Mes livraisons actives" /><p className="provider-panel-intro">Cette liste reprend uniquement les courses associées à votre compte de livreur.</p>{activeJobs.length ? <div className="provider-job-stack">{activeJobs.map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} transportModes={transportModes} />)}</div> : <EmptyState title="Aucune livraison en cours" text="Les demandes acceptées seront affichées ici." />}</section>}
+      {currentView === 'livraisons' && <section className="panel provider-standalone-panel"><PanelTitle icon={PackageCheck} title="Mes livraisons actives" /><p className="provider-panel-intro">Cette liste reprend uniquement les courses associées à votre compte de livreur.</p>{activeJobs.length ? <div className="provider-job-stack">{activeJobs.map((job) => <ProviderJobCard key={job.id} job={job} updating={updating === job.id} onTransition={transition} onRecordEvent={recordEvent} onReportIncident={reportIncident} transportModes={transportModes} />)}</div> : <EmptyState title="Aucune livraison en cours" text="Les demandes acceptées seront affichées ici." />}</section>}
 
       {currentView === 'revenus' && <section className="provider-standalone-panel">
         <div className="provider-metric-grid provider-revenue-metrics">
@@ -578,24 +603,49 @@ function EmptyState({ title, text }: { title: string; text: string }) {
   return <div className="provider-empty-state"><PackageCheck size={30} /><strong>{title}</strong><p>{text}</p></div>;
 }
 
-function ProviderJobCard({ job, updating, onTransition, transportModes, compact = false }: { job: Appointment; updating: boolean; onTransition: (id: string, status: AppointmentStatus, transportMode?: CourierTransport) => void; transportModes: CourierTransport[]; compact?: boolean }) {
+function ProviderJobCard({ job, updating, onTransition, onRecordEvent, onReportIncident, transportModes, compact = false }: { job: Appointment; updating: boolean; onTransition: (id: string, status: AppointmentStatus, transportMode?: CourierTransport) => void; onRecordEvent: (id: string, event: 'pickup_arrival' | 'parcel_collected' | 'delivery_departure' | 'destination_arrival') => void; onReportIncident: (id: string, kind: 'accident' | 'panne' | 'colis_endommage' | 'client_absent' | 'autre', description: string) => Promise<void>; transportModes: CourierTransport[]; compact?: boolean }) {
   const [selectedTransportMode, setSelectedTransportMode] = useState<CourierTransport | ''>(job.usedTransportMode || '');
+  const [incidentKind, setIncidentKind] = useState<'accident' | 'panne' | 'colis_endommage' | 'client_absent' | 'autre'>('accident');
+  const [incidentDescription, setIncidentDescription] = useState('');
+  const [incidentOpen, setIncidentOpen] = useState(false);
   const chosenTransportMode = selectedTransportMode || transportModes[0] || '';
   const transportLabels: Record<CourierTransport, string> = { motorcycle: 'Moto', car: 'Voiture', bicycle: 'Vélo' };
   const packageLabel = packageTypeLabel(job.packageType);
   return <article className={compact ? 'provider-job-card compact' : 'provider-job-card'}>
     <div className="provider-job-heading"><div><strong>{job.serviceTitle}</strong><small>#{job.id} · Client : {job.customer}</small></div><StatusBadge status={job.status} /></div>
-    <div className="provider-job-details"><span><MapPin size={15} />{job.pickupContactName ? `Départ : ${formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)} · ${job.pickupContactName} · ${job.pickupContactPhone}` : job.address}</span>{job.pickupContactName && <span><MapPin size={15} />Arrivée : {formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)} · {job.recipientName} · {job.recipientPhone}</span>}{job.pickupContactName && <span><PackageCheck size={15} />{packageLabel}</span>}{job.notes && <span>{job.notes}</span>}<span><CalendarDays size={15} />{prettyDate(job.date)} · {job.time}</span></div>
+    <div className="provider-job-details"><span><MapPin size={15} />{job.pickupContactName ? `Départ : ${formatAddress(job.pickupAddress, job.pickupDistrict, job.pickupCity)} · ${job.pickupContactName} · ${job.pickupContactPhone}` : job.address}</span>{job.pickupContactName && <span><MapPin size={15} />Arrivée : {formatAddress(job.destinationAddress, job.destinationDistrict, job.destinationCity)} · {job.recipientName} · {job.recipientPhone}</span>}{job.pickupContactName && <span><PackageCheck size={15} />{packageLabel}</span>}{job.requestedTransportMode && <span><Bike size={15} />Véhicule souhaité : {transportModeLabel(job.requestedTransportMode)}</span>}{job.notes && <span>{job.notes}</span>}<span><CalendarDays size={15} />{prettyDate(job.date)} · {job.time}</span></div>
     <div className="provider-job-footer"><strong>{money(job.amount)}</strong><div>
       {job.status === 'pending' && <><button className="button primary small" disabled={updating} onClick={() => onTransition(job.id, 'confirmed')}><Check size={15} />Accepter</button><button className="button danger small" disabled={updating} onClick={() => onTransition(job.id, 'cancelled')}>Refuser</button></>}
       {job.status === 'confirmed' && <>
         {transportModes.length > 0
           ? <label className="provider-job-transport"><span>Moyen utilisé</span><select aria-label={`Moyen de déplacement pour la livraison ${job.id}`} value={chosenTransportMode} onChange={(event) => setSelectedTransportMode(event.target.value as CourierTransport)}>{transportModes.map((mode) => <option value={mode} key={mode}>{transportLabels[mode]}</option>)}</select></label>
           : <Link className="provider-job-profile-link" to="/app/provider/profil">Renseigner un moyen de déplacement</Link>}
-        <button className="button primary small" disabled={updating || !chosenTransportMode} onClick={() => onTransition(job.id, 'in_progress', chosenTransportMode || undefined)}>Démarrer</button>
+        <button className="button primary small" disabled={updating || !chosenTransportMode} onClick={() => onTransition(job.id, 'in_progress', chosenTransportMode || undefined)}>Je pars chercher le colis</button>
         <button className="button danger small" disabled={updating} onClick={() => onTransition(job.id, 'cancelled')}>Annuler</button>
       </>}
-      {job.status === 'in_progress' && <button className="button primary small" disabled={updating} onClick={() => onTransition(job.id, 'completion_requested')}>Demander la confirmation</button>}
+      {job.status === 'in_progress' && <>
+        {job.nextDeliveryEvent === 'pickup_arrival' && <button className="button primary small" disabled={updating} onClick={() => onRecordEvent(job.id, 'pickup_arrival')}>Arrivé au retrait</button>}
+        {job.nextDeliveryEvent === 'parcel_collected' && <button className="button primary small" disabled={updating} onClick={() => onRecordEvent(job.id, 'parcel_collected')}>Colis récupéré</button>}
+        {job.nextDeliveryEvent === 'delivery_departure' && <button className="button primary small" disabled={updating} onClick={() => onRecordEvent(job.id, 'delivery_departure')}>Je pars livrer</button>}
+        {job.nextDeliveryEvent === 'destination_arrival' && <button className="button primary small" disabled={updating} onClick={() => onRecordEvent(job.id, 'destination_arrival')}>Arrivé à destination</button>}
+        {job.nextDeliveryEvent === 'parcel_handed_over' && <button className="button primary small" disabled={updating} onClick={() => onTransition(job.id, 'completion_requested')}>Colis remis</button>}
+        <details className="provider-incident-report" open={incidentOpen} onToggle={(event) => setIncidentOpen(event.currentTarget.open)}>
+          <summary>Signaler un incident</summary>
+          <form onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            void onReportIncident(job.id, incidentKind, incidentDescription).then(() => {
+              setIncidentDescription('');
+              setIncidentOpen(false);
+            }).catch(() => undefined);
+          }}>
+            <label>Type d’incident<select value={incidentKind} onChange={(event) => setIncidentKind(event.target.value as typeof incidentKind)}>
+              <option value="accident">Accident</option><option value="panne">Panne</option><option value="colis_endommage">Colis endommagé</option><option value="client_absent">Client absent</option><option value="autre">Autre</option>
+            </select></label>
+            <label>Description<textarea required minLength={2} maxLength={2000} value={incidentDescription} onChange={(event) => setIncidentDescription(event.target.value)} /></label>
+            <button className="button secondary small" type="submit" disabled={updating}>Envoyer le signalement</button>
+          </form>
+        </details>
+      </>}
       {job.status === 'completion_requested' && <span className="provider-awaiting-confirmation">En attente du client</span>}
     </div></div>
   </article>;

@@ -54,6 +54,7 @@ export interface DeliveryIncident {
   kind: string;
   description: string;
   startedAt: string;
+  occurredAt: string | null;
   endedAt: string;
   vehicle: string;
   consequence: string;
@@ -122,6 +123,7 @@ export interface Service {
   durationMinutes: number;
   duration: string;
   provider: string;
+  transportModes: CourierTransport[];
   verified: boolean;
   image: string;
   description: string;
@@ -160,8 +162,17 @@ export interface Appointment {
   destinationDistrict: string;
   destinationAddress: string;
   packageType: PackageType | '';
+  requestedTransportMode: CourierTransport | '';
   amount: number | null;
   pickupDepartureAt: string | null;
+  pickupDepartedAt: string | null;
+  pickupArrivedAt: string | null;
+  parcelCollectedAt: string | null;
+  deliveryDepartedAt: string | null;
+  destinationArrivedAt: string | null;
+  parcelHandedOverAt: string | null;
+  scheduledDeadlineAt: string | null;
+  nextDeliveryEvent: string | null;
   actualStartAt: string | null;
   pickupDepartureWeather: string;
   deliveryDepartureAt: string | null;
@@ -305,6 +316,7 @@ export interface AdminRecord {
   subject_user_id: string | null;
   subject_user_name: string;
   appointment_reference: string;
+  occurred_at: string | null;
   created_at: string;
   updated_at: string;
 }

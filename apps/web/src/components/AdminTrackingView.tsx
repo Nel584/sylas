@@ -2,7 +2,7 @@ import {
   AlertTriangle, CheckCircle2, Clock3, History, MapPin, PackageCheck,
   Phone, RefreshCw, Search, Truck, XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import AdminTrackingMap from './AdminTrackingMap';
 import StatusBadge from './StatusBadge';
 import { apiRequest, mapAdminTrackingOverview } from '../lib/api';
@@ -39,6 +39,7 @@ export default function AdminTrackingView({ appointments, onOpenDetail }: AdminT
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatusFilter, setHistoryStatusFilter] = useState<'all' | 'completed' | 'failed' | 'cancelled'>('all');
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
+  const [expandedDeliveryId, setExpandedDeliveryId] = useState<string | null>(null);
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
 
   const loadTracking = useCallback(async () => {
@@ -357,10 +358,8 @@ export default function AdminTrackingView({ appointments, onOpenDetail }: AdminT
               <thead>
                 <tr>
                   <th>Référence</th>
-                  <th>Livreur &amp; téléphone</th>
+                  <th>Livreur</th>
                   <th>Statut</th>
-                  <th>Récupération</th>
-                  <th>Destination</th>
                   <th>Satisfaction client</th>
                   <th>Actions</th>
                 </tr>
@@ -371,71 +370,56 @@ export default function AdminTrackingView({ appointments, onOpenDetail }: AdminT
                   const droppedOffAt = actualDropoffAt(job);
                   const late = isDeliveryLate(job);
                   const isFocused = selectedDeliveryId === job.id;
+                  const detailsOpen = expandedDeliveryId === job.id;
                   return (
-                    <tr
-                      key={job.id}
-                      className={isFocused ? 'selected' : ''}
-                      onClick={() => onOpenDetail(job)}
-                    >
-                      <td>
-                        <strong>#{job.id.slice(0, 8).toUpperCase()}</strong>
-                        <small>{job.serviceTitle}</small>
-                        <small>Client : {job.customer}</small>
-                        {job.packageType && <small>{packageTypeLabel(job.packageType)}</small>}
-                      </td>
-                      <td>
-                        <strong>{job.providerFullName || job.provider}</strong>
-                        <small className="admin-phone-line">
-                          <Phone size={12} />{' '}
-                          {job.providerPhone ? (
-                            <a href={`tel:${job.providerPhone}`} onClick={(event) => event.stopPropagation()}>
-                              {job.providerPhone}
-                            </a>
-                          ) : 'Non renseigné'}
-                        </small>
-                        {job.assignedVehicle && <small>Véhicule : {job.assignedVehicle}</small>}
-                      </td>
-                      <td>
-                        <div className="admin-status-stack">
-                          <StatusBadge status={job.status} />
-                          {late && <span className="admin-late-badge">En retard</span>}
-                          <small>Prévu : {prettyDate(job.date)} · {job.time}</small>
-                        </div>
-                      </td>
-                      <td>
-                        <strong>{pickupAddressLabel(job)}</strong>
-                        <small>Récupération : {beninDateTime(pickedUpAt, 'Non encore récupéré')}</small>
-                      </td>
-                      <td>
-                        <strong>{destinationAddressLabel(job)}</strong>
-                        <small>Remise : {beninDateTime(droppedOffAt, 'Non encore remis')}</small>
-                      </td>
-                      <td>
-                        <div className={`admin-satisfaction-cell ${job.customerRating ? (job.customerRating.rating >= 4 ? 'satisfied' : 'unsatisfied') : 'pending'}`}>
-                          {job.customerRating
-                            ? job.customerRating.rating >= 4 ? 'Satisfait' : 'Pas satisfait'
-                            : 'En attente'}
-                        </div>
-                      </td>
-                      <td onClick={(event) => event.stopPropagation()}>
-                        <div className="admin-delivery-actions">
-                          <button
-                            type="button"
-                            className="admin-detail-button"
-                            onClick={() => onOpenDetail(job)}
-                          >
-                            Fiche détaillée
+                    <Fragment key={job.id}>
+                      <tr
+                        key={job.id}
+                        className={`${isFocused ? 'selected ' : ''}${detailsOpen ? 'details-open' : ''}`}
+                        onClick={() => onOpenDetail(job)}
+                      >
+                        <td><span className="tracking-cell-label">Référence</span><strong>#{job.id.slice(0, 8).toUpperCase()}</strong></td>
+                        <td>
+                          <span className="tracking-cell-label">Livreur</span>
+                          <strong>{job.providerFullName || job.provider}</strong>
+                          <small className="admin-phone-line"><Phone size={12} /> {job.providerPhone ? <a href={`tel:${job.providerPhone}`} onClick={(event) => event.stopPropagation()}>{job.providerPhone}</a> : 'Non renseigné'}</small>
+                        </td>
+                        <td>
+                          <span className="tracking-cell-label">Statut</span>
+                          <div className="admin-status-stack">
+                            <StatusBadge status={job.status} />
+                            {late && <span className="admin-late-badge">En retard</span>}
+                          </div>
+                        </td>
+                        <td>
+                          <span className="tracking-cell-label">Satisfaction client</span>
+                          <div className={`admin-satisfaction-cell ${job.customerRating ? (job.customerRating.rating >= 4 ? 'satisfied' : 'unsatisfied') : 'pending'}`}>
+                            {job.customerRating ? job.customerRating.rating >= 4 ? 'Satisfait' : 'Pas satisfait' : 'En attente'}
+                          </div>
+                        </td>
+                        <td onClick={(event) => event.stopPropagation()}>
+                          <span className="tracking-cell-label">Actions</span>
+                          <button type="button" className="admin-detail-button" aria-expanded={detailsOpen} onClick={() => setExpandedDeliveryId(detailsOpen ? null : job.id)}>
+                            {detailsOpen ? '− Détails' : '+ Détails'}
                           </button>
-                          <button
-                            type="button"
-                            className="admin-confirm-button"
-                            onClick={() => focusDeliveryOnMap(job)}
-                          >
-                            <MapPin size={12} /> Carte
-                          </button>
+                        </td>
+                      </tr>
+                      {detailsOpen && <tr key={`${job.id}-details`} className="tracking-details-row"><td colSpan={5} onClick={(event) => event.stopPropagation()}>
+                        <div className="tracking-inline-details">
+                          <div><span>Livraison</span><strong>{job.serviceTitle}</strong>{job.packageType && <small>{packageTypeLabel(job.packageType)}</small>}</div>
+                          <div><span>Client</span><strong>{job.customer}</strong></div>
+                          <div><span>Prévue</span><strong>{prettyDate(job.date)} · {job.time}</strong>{late && <small className="admin-late-badge">En retard</small>}</div>
+                          {job.assignedVehicle && <div><span>Véhicule</span><strong>{job.assignedVehicle}</strong></div>}
+                          <div className="tracking-inline-route"><span>Récupération</span><strong>{pickupAddressLabel(job)}</strong><small>Colis récupéré : {beninDateTime(pickedUpAt, 'Non encore récupéré')}</small></div>
+                          <div className="tracking-inline-route"><span>Destination</span><strong>{destinationAddressLabel(job)}</strong><small>Colis remis : {beninDateTime(droppedOffAt, 'Non encore remis')}</small></div>
+                          {job.customerRating && <div><span>Satisfaction</span><strong>{job.customerRating.rating}/5</strong>{job.customerRating.comment && <small>{job.customerRating.comment}</small>}</div>}
+                          <div className="tracking-inline-actions">
+                            <button type="button" className="admin-detail-button" onClick={() => onOpenDetail(job)}>Fiche détaillée</button>
+                            <button type="button" className="admin-confirm-button" onClick={() => focusDeliveryOnMap(job)}><MapPin size={12} /> Carte</button>
+                          </div>
                         </div>
-                      </td>
-                    </tr>
+                      </td></tr>}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -482,12 +466,10 @@ export default function AdminTrackingView({ appointments, onOpenDetail }: AdminT
               <thead>
                 <tr>
                   <th>Référence</th>
-                  <th>Client &amp; livreur</th>
-                  <th>Trajet</th>
-                  <th>Récupération &amp; remise réelles</th>
-                  <th>Ponctualité &amp; montant</th>
+                  <th>Livreur</th>
                   <th>Statut final</th>
-                  <th>Fiche</th>
+                  <th>Satisfaction client</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -495,55 +477,31 @@ export default function AdminTrackingView({ appointments, onOpenDetail }: AdminT
                   const pickedUpAt = actualPickupAt(job);
                   const droppedOffAt = actualDropoffAt(job);
                   const durationLabel = formatDurationBetween(pickedUpAt, droppedOffAt);
+                  const detailsOpen = expandedDeliveryId === job.id;
                   return (
-                    <tr key={job.id} onClick={() => onOpenDetail(job)}>
-                      <td>
-                        <strong>#{job.id.slice(0, 8).toUpperCase()}</strong>
-                        <small>{prettyDate(job.date)} · {job.time}</small>
-                        <small>{job.serviceTitle}</small>
-                      </td>
-                      <td>
-                        <strong>{job.customer}</strong>
-                        <small>Livreur : {job.providerFullName || job.provider}</small>
-                        <small>{job.providerPhone || 'Téléphone non renseigné'}</small>
-                      </td>
-                      <td>
-                        <strong>Départ : {pickupAddressLabel(job)}</strong>
-                        <small>Arrivée : {destinationAddressLabel(job)}</small>
-                      </td>
-                      <td>
-                        <small>Récupéré : {beninDateTime(pickedUpAt, 'Non enregistré')}</small>
-                        <small>Remis : {beninDateTime(droppedOffAt, 'Non enregistré')}</small>
-                        <small>Durée : {durationLabel}</small>
-                      </td>
-                      <td>
-                        <strong>{money(job.amount)}</strong>
-                        <small>
-                          {job.status === 'completed'
-                            ? job.isLate === true
-                              ? 'Terminée en retard'
-                              : job.isLate === false
-                                ? 'À l’heure'
-                                : 'Ponctualité non mesurée'
-                            : 'Clôturée'}
-                        </small>
-                      </td>
-                      <td>
-                        <div className="admin-status-stack">
-                          <StatusBadge status={job.status} />
-                          {job.isLate === true && <span className="admin-late-badge">En retard</span>}
+                    <Fragment key={job.id}>
+                      <tr className={detailsOpen ? 'details-open' : ''} onClick={() => onOpenDetail(job)}>
+                        <td><span className="tracking-cell-label">Référence</span><strong>#{job.id.slice(0, 8).toUpperCase()}</strong></td>
+                        <td><span className="tracking-cell-label">Livreur</span><strong>{job.providerFullName || job.provider}</strong><small>{job.providerPhone || 'Téléphone non renseigné'}</small></td>
+                        <td><span className="tracking-cell-label">Statut final</span><div className="admin-status-stack"><StatusBadge status={job.status} />{job.isLate === true && <span className="admin-late-badge">En retard</span>}</div></td>
+                        <td><span className="tracking-cell-label">Satisfaction client</span><div className={`admin-satisfaction-cell ${job.customerRating ? (job.customerRating.rating >= 4 ? 'satisfied' : 'unsatisfied') : 'pending'}`}>{job.customerRating ? job.customerRating.rating >= 4 ? 'Satisfait' : 'Pas satisfait' : 'En attente'}</div></td>
+                        <td onClick={(event) => event.stopPropagation()}><span className="tracking-cell-label">Actions</span><button type="button" className="admin-detail-button" aria-expanded={detailsOpen} onClick={() => setExpandedDeliveryId(detailsOpen ? null : job.id)}>{detailsOpen ? '− Détails' : '+ Détails'}</button></td>
+                      </tr>
+                      {detailsOpen && <tr className="tracking-details-row"><td colSpan={5} onClick={(event) => event.stopPropagation()}>
+                        <div className="tracking-inline-details">
+                          <div><span>Livraison</span><strong>{job.serviceTitle}</strong>{job.packageType && <small>{packageTypeLabel(job.packageType)}</small>}</div>
+                          <div><span>Client</span><strong>{job.customer}</strong></div>
+                          <div><span>Date prévue</span><strong>{prettyDate(job.date)} · {job.time}</strong></div>
+                          <div><span>Montant</span><strong>{money(job.amount)}</strong></div>
+                          <div className="tracking-inline-route"><span>Récupération</span><strong>{pickupAddressLabel(job)}</strong><small>Colis récupéré : {beninDateTime(pickedUpAt, 'Non enregistré')}</small></div>
+                          <div className="tracking-inline-route"><span>Destination</span><strong>{destinationAddressLabel(job)}</strong><small>Colis remis : {beninDateTime(droppedOffAt, 'Non enregistré')}</small></div>
+                          <div><span>Durée réelle</span><strong>{durationLabel}</strong></div>
+                          <div><span>Ponctualité</span><strong>{job.status === 'completed' ? job.isLate === true ? 'Terminée en retard' : job.isLate === false ? 'À l’heure' : 'Ponctualité non mesurée' : 'Clôturée'}</strong></div>
+                          {job.customerRating && <div><span>Satisfaction</span><strong>{job.customerRating.rating}/5</strong>{job.customerRating.comment && <small>{job.customerRating.comment}</small>}</div>}
+                          <div className="tracking-inline-actions"><button type="button" className="admin-detail-button" onClick={() => onOpenDetail(job)}>Consulter la fiche</button></div>
                         </div>
-                      </td>
-                      <td onClick={(event) => event.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="admin-detail-button"
-                          onClick={() => onOpenDetail(job)}
-                        >
-                          Consulter
-                        </button>
-                      </td>
-                    </tr>
+                      </td></tr>}
+                    </Fragment>
                   );
                 })}
               </tbody>

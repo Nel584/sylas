@@ -187,6 +187,16 @@ class Appointment(TimeStampedModel):
     destination_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     destination_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     package_type = models.CharField(max_length=12, choices=PACKAGE_TYPE_CHOICES, blank=True)
+    requested_transport_mode = models.CharField(max_length=20, choices=[('motorcycle', 'Moto'), ('car', 'Voiture'), ('bicycle', 'Vélo')], blank=True)
+    # Delivery audit events are recorded by the server when the assigned
+    # courier performs each action. Keep these separate from the older,
+    # administrator-editable operational timestamps below.
+    pickup_departed_at = models.DateTimeField(null=True, blank=True)
+    pickup_arrived_at = models.DateTimeField(null=True, blank=True)
+    parcel_collected_at = models.DateTimeField(null=True, blank=True)
+    delivery_departed_at = models.DateTimeField(null=True, blank=True)
+    destination_arrived_at = models.DateTimeField(null=True, blank=True)
+    parcel_handed_over_at = models.DateTimeField(null=True, blank=True)
     pickup_departure_at = models.DateTimeField(null=True, blank=True)
     actual_start_at = models.DateTimeField(null=True, blank=True)
     pickup_departure_weather = models.CharField(max_length=200, blank=True)
@@ -258,6 +268,7 @@ class AdminRecord(TimeStampedModel):
     record_type = models.CharField(max_length=32, choices=RECORD_TYPES, db_index=True)
     title = models.CharField(max_length=180)
     data = models.JSONField(default=dict, blank=True)
+    occurred_at = models.DateTimeField(null=True, blank=True)
     appointment = models.ForeignKey(Appointment, null=True, blank=True, on_delete=models.SET_NULL, related_name='admin_records')
     subject_user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='admin_records')
     created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='created_admin_records')

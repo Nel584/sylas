@@ -2,6 +2,7 @@ import { ClipboardList, HeartPulse, Pencil, RefreshCw, Trash2, Truck } from 'luc
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { apiRequest, mapAdminUser } from '../lib/api';
 import { money, prettyDate } from '../lib/format';
+import { beninDateTime } from '../lib/trackingUtils';
 import { useApp } from '../lib/useApp';
 import type { AdminRecord, AdminRecordType, AdminUser } from '../lib/types';
 
@@ -22,7 +23,7 @@ const recordTypes: Array<{ id: AdminRecordType; label: string; section: string }
 
 const fieldsByType: Record<AdminRecordType, Field[]> = {
   incident: [
-    { key: 'kind', label: 'Type d’incident', type: 'select', required: true, options: [['panne', 'Panne'], ['accident', 'Accident'], ['circulation', 'Circulation'], ['wrong_address', 'Adresse incorrecte'], ['client_absent', 'Client absent'], ['damaged', 'Colis endommagé'], ['dispute', 'Dispute'], ['other', 'Autre']] },
+    { key: 'kind', label: 'Type d’incident', type: 'select', required: true, options: [['accident', 'Accident'], ['panne', 'Panne'], ['colis_endommage', 'Colis endommagé'], ['client_absent', 'Client absent'], ['autre', 'Autre'], ['circulation', 'Circulation (ancien registre)'], ['wrong_address', 'Adresse incorrecte (ancien registre)'], ['damaged', 'Colis endommagé (ancien registre)'], ['dispute', 'Dispute (ancien registre)'], ['other', 'Autre (ancien registre)']] },
     { key: 'started_at', label: 'Début', type: 'datetime-local', required: true }, { key: 'ended_at', label: 'Fin', type: 'datetime-local' },
     { key: 'vehicle', label: 'Véhicule / immatriculation' }, { key: 'description', label: 'Description de l’incident', type: 'textarea' }, { key: 'consequence', label: 'Conséquence client / livraison', type: 'textarea' },
     { key: 'cost', label: 'Coût associé (FCFA)', type: 'number', step: '1' }, { key: 'solution', label: 'Solution apportée', type: 'textarea' },
@@ -147,7 +148,15 @@ export default function AdminOperationsPage() {
   };
 
   const edit = (record: AdminRecord) => {
-    setRecordId(record.id); setTitle(record.title); setData(record.data); setAppointmentId(record.appointment_id ?? ''); setSubjectUserId(record.subject_user_id ?? '');
+    const editableData = { ...record.data };
+    if (record.record_type === 'incident' && !editableData.started_at && record.occurred_at) {
+      const occurred = new Date(record.occurred_at);
+      editableData.started_at = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Africa/Porto-Novo', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).format(occurred).replace(' ', 'T');
+    }
+    setRecordId(record.id); setTitle(record.title); setData(editableData); setAppointmentId(record.appointment_id ?? ''); setSubjectUserId(record.subject_user_id ?? '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -178,7 +187,7 @@ export default function AdminOperationsPage() {
         <section className="admin-record-list">
           <div className="admin-record-list-heading"><h3>{selectedType.section} enregistrés</h3><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher dans les entrées…" aria-label="Rechercher dans les entrées" /></div>
           {loading ? <AdminOperationsEmpty text="Chargement des données…" /> : visibleRecords.length ? visibleRecords.map((record) => <article className="admin-record-card" key={record.id}>
-            <div className="admin-record-card-heading"><div><strong>{record.title}</strong><small>{record.subject_user_name || 'Aucun livreur ou client lié'} · {prettyDate(record.created_at.slice(0, 10))}</small></div><div><button type="button" aria-label="Modifier" onClick={() => edit(record)}><Pencil size={15} /></button><button type="button" aria-label="Supprimer" onClick={() => void remove(record)}><Trash2 size={15} /></button></div></div>
+            <div className="admin-record-card-heading"><div><strong>{record.title}</strong><small>{record.subject_user_name || 'Aucun livreur ou client lié'} · {record.record_type === 'incident' && record.occurred_at ? beninDateTime(record.occurred_at) : prettyDate(record.created_at.slice(0, 10))}</small></div><div><button type="button" aria-label="Modifier" onClick={() => edit(record)}><Pencil size={15} /></button><button type="button" aria-label="Supprimer" onClick={() => void remove(record)}><Trash2 size={15} /></button></div></div>
             {record.appointment_reference && <small>Livraison #{record.appointment_reference.slice(0, 8)}</small>}
             {recordDuration(record) && <small>{recordDuration(record)}</small>}
             <div className="admin-record-data">{Object.entries(record.data).filter(([, value]) => value !== '' && value != null).map(([key, value]) => <span key={key}><b>{key.replaceAll('_', ' ')} :</b> {typeof value === 'number' && /amount|cost|refund|billed|paid/.test(key) ? money(value) : String(value)}</span>)}</div>

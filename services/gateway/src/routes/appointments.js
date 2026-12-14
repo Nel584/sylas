@@ -50,15 +50,47 @@ const omitPayment = (appointment) => {
 };
 
 const forAppointmentViewer = (user, appointment) => (
-  user.role === 'customer' || user.role === 'enterprise' || user.role === 'admin'
+  user.role === 'admin'
     ? appointment
-    : omitPayment(appointment)
+    : (() => {
+      const safeAppointment = { ...appointment };
+      for (const field of [
+        'pickup_departed_at', 'pickup_arrived_at', 'parcel_collected_at',
+        'delivery_departed_at', 'destination_arrived_at', 'parcel_handed_over_at',
+        'scheduled_deadline_at', 'incidents',
+      ]) delete safeAppointment[field];
+      if (user.role !== 'provider') delete safeAppointment.next_delivery_event;
+      return user.role === 'provider' ? omitPayment(safeAppointment) : safeAppointment;
+    })()
 );
+
+async function recordDeliveryEvent(req, res, id, event, transportMode) {
+  if (req.user.role !== 'provider') return res.status(403).json({ message: 'Cette action est réservée au livreur affecté.' });
+  const { data: current } = await dataService.get(`/appointments/${id}/`);
+  if (!ownsAppointment(req.user, current)) return res.status(403).json({ message: 'Cette livraison ne vous est pas affectée.' });
+  const { data: result } = await dataService.post(`/provider/appointments/${id}/events/`, {
+    event,
+    ...(transportMode ? { transport_mode: transportMode } : {}),
+  }, { headers: { 'X-Provider-Actor': req.user.sub } });
+  const { data: updated } = await dataService.get(`/appointments/${id}/`);
+  if (updated.status !== current.status) {
+    const io = req.app.get('io');
+    io.to(`user:${current.customer_id}`).emit('notification', { type: 'booking_status', appointment: updated });
+    io.to(`user:${current.provider_id}`).emit('notification', { type: 'booking_status', appointment: omitPayment(updated) });
+    const label = updated.status === 'in_progress' ? 'en cours' : 'en attente de confirmation';
+    await sendEmail({
+      to: current.customer_email,
+      subject: `Livraison Sylas ${label}`,
+      text: `Le livreur a mis à jour la livraison ${current.service_title} : ${label}.`,
+    });
+  }
+  return res.json({ ...forAppointmentViewer(req.user, updated), next_delivery_event: result.next_event });
+}
 
 router.get('/', async (req, res, next) => {
   try {
     const params = req.user.role === 'admin'
-      ? req.query
+      ? { ...req.query, include_admin_delivery_details: 'true' }
       : { ...req.query, [req.user.role === 'provider' ? 'provider' : 'customer']: req.user.sub };
     const { data } = await dataService.get('/appointments/', { params });
     const appointments = unwrap(data);
@@ -72,7 +104,9 @@ router.get('/', async (req, res, next) => {
 
 router.get('/:id', async (req, res, next) => {
   try {
-    const { data } = await dataService.get(`/appointments/${req.params.id}/`);
+    const { data } = await dataService.get(`/appointments/${req.params.id}/`, {
+      params: req.user.role === 'admin' ? { include_admin_delivery_details: 'true' } : undefined,
+    });
     if (!ownsAppointment(req.user, data))     return res.status(403).json({ message: 'Vous ne pouvez pas accéder à cette livraison.' });
     return res.json(forAppointmentViewer(req.user, data));
   } catch (error) {
@@ -99,6 +133,7 @@ router.post('/', async (req, res, next) => {
       destination_district: requiredText('Le quartier d’arrivée', 120),
       destination_address: requiredText('L’adresse ou le repère d’arrivée', 500, 3),
       package_type: z.enum(['document', 'small', 'medium', 'large'], { required_error: 'Choisissez le type ou la taille du colis.' }),
+      requested_transport_mode: z.enum(['motorcycle', 'car', 'bicycle'], { required_error: 'Choisissez le type de véhicule souhaité.' }),
       notes: z.string().trim().max(1000).optional().default(''),
     }).superRefine((data, context) => {
       const pickup = [data.pickup_city, data.pickup_district, data.pickup_address]
@@ -144,6 +179,38 @@ router.post('/', async (req, res, next) => {
   }
 });
 
+router.post('/:id/events', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const body = z.object({
+      event: z.enum(['pickup_departure', 'pickup_arrival', 'parcel_collected', 'delivery_departure', 'destination_arrival', 'parcel_handed_over']),
+      transport_mode: z.enum(['motorcycle', 'car', 'bicycle']).optional(),
+    }).strict().parse(req.body);
+    return await recordDeliveryEvent(req, res, id, body.event, body.transport_mode);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/:id/incidents', async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    if (req.user.role !== 'provider') return res.status(403).json({ message: 'Cette action est réservée au livreur affecté.' });
+    const { data: current } = await dataService.get(`/appointments/${id}/`);
+    if (!ownsAppointment(req.user, current)) return res.status(403).json({ message: 'Cette livraison ne vous est pas affectée.' });
+    const body = z.object({
+      kind: z.enum(['accident', 'panne', 'colis_endommage', 'client_absent', 'autre']),
+      description: z.string().trim().min(2).max(2000),
+    }).strict().parse(req.body);
+    await dataService.post(`/provider/appointments/${id}/incidents/`, body, {
+      headers: { 'X-Provider-Actor': req.user.sub },
+    });
+    return res.status(201).json({ recorded: true });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.patch('/:id/status', async (req, res, next) => {
   try {
     const body = z.object({
@@ -151,6 +218,12 @@ router.patch('/:id/status', async (req, res, next) => {
       transport_mode: z.enum(['motorcycle', 'car', 'bicycle']).optional(),
     }).parse(req.body);
     const status = body.status;
+    if (req.user.role === 'provider' && status === 'in_progress') {
+      return await recordDeliveryEvent(req, res, z.string().uuid().parse(req.params.id), 'pickup_departure', body.transport_mode);
+    }
+    if (req.user.role === 'provider' && status === 'completion_requested') {
+      return await recordDeliveryEvent(req, res, z.string().uuid().parse(req.params.id), 'parcel_handed_over');
+    }
     const { data: current } = await dataService.get(`/appointments/${req.params.id}/`);
 
     if (!ownsAppointment(req.user, current)) return res.status(403).json({ message: 'Vous ne pouvez pas modifier cette livraison.' });
