@@ -245,6 +245,19 @@ function AdminDeliveryTraceEditor({ delivery, onSaved }: { delivery: Appointment
         {error && <p className="auth-error" role="alert">{error}</p>}
         <button className="button secondary small" type="submit" disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer le suivi'}</button>
       </form>
+      <div className="admin-delivery-incidents">
+        <strong>Accident ou incident pendant la livraison</strong>
+        {delivery.incidents.length ? delivery.incidents.map((incident) => (
+          <article key={incident.id}>
+            <b>{incident.title}</b>
+            <span>{incident.kind || 'Type non précisé'}{incident.startedAt ? ` · Début : ${beninDateTime(incident.startedAt)}` : ''}{incident.endedAt ? ` · Fin : ${beninDateTime(incident.endedAt)}` : ''}</span>
+            {incident.description && <p>{incident.description}</p>}
+            {incident.consequence && <p>{incident.consequence}</p>}
+            {incident.cause && <small>Cause consignée : {incident.cause}</small>}
+            {incident.solution && <small>Suite donnée : {incident.solution}</small>}
+          </article>
+        )) : <span>Aucun accident ou incident enregistré pour cette livraison.</span>}
+      </div>
     </section>
   );
 }
@@ -829,44 +842,8 @@ export default function AdminPage() {
                                   {delivery.vehicleSummary?.verificationNote && <div><dt>Note de vérification</dt><dd>{delivery.vehicleSummary.verificationNote}</dd></div>}
                                 </dl>
                                 <p className="admin-data-note">Les informations ci-dessus reprennent les données enregistrées au démarrage et le statut de vérification déclaré dans le dossier. Elles ne constituent pas une évaluation de fiabilité.</p>
-                                <div className="admin-delivery-incidents">
-                                  <strong>Incidents consignés</strong>
-                                  {delivery.incidents.length ? delivery.incidents.map((incident) => (
-                                    <article key={incident.id}>
-                                      <b>{incident.title}</b>
-                                      <span>{incident.kind || 'Type non précisé'}{incident.startedAt ? ` · Début : ${beninDateTime(incident.startedAt)}` : ''}{incident.endedAt ? ` · Fin : ${beninDateTime(incident.endedAt)}` : ''}</span>
-                                      {incident.description && <p>{incident.description}</p>}
-                                      {incident.consequence && <p>{incident.consequence}</p>}
-                                      {incident.cause && <small>Cause consignée : {incident.cause}</small>}
-                                      {incident.solution && <small>Suite donnée : {incident.solution}</small>}
-                                    </article>
-                                  )) : <span>Aucun incident lié à cette livraison n’est enregistré.</span>}
-                                </div>
                               </section>
                               <AdminDeliveryTraceEditor delivery={delivery} onSaved={() => setDriversReloadKey((key) => key + 1)} />
-                              <section className="admin-delivery-fact">
-                                <h3>Suivi détaillé</h3>
-                                <dl>
-                                  <div><dt>Départ vers le point de récupération</dt><dd>{beninDateTime(delivery.pickupDepartureAt, 'Non enregistré')}</dd></div>
-                                  <div><dt>Météo au départ vers la récupération</dt><dd>{delivery.pickupDepartureWeather || 'Non renseignée'}</dd></div>
-                                  <div><dt>Départ vers la destination</dt><dd>{beninDateTime(delivery.deliveryDepartureAt, 'Non enregistré')}</dd></div>
-                                  <div><dt>Météo au départ vers la destination</dt><dd>{delivery.deliveryDepartureWeather || 'Non renseignée'}</dd></div>
-                                  <div><dt>Respect du délai</dt><dd>{deliveryDeadlineResult(delivery)}</dd></div>
-                                </dl>
-                                <div className="admin-delivery-incidents">
-                                  <strong>Incidents pendant la livraison</strong>
-                                  {delivery.incidents.length ? delivery.incidents.map((incident) => (
-                                    <article key={incident.id}>
-                                      <b>{incident.title}</b>
-                                      <span>{incident.kind || 'Type non précisé'}{incident.startedAt ? ` · Début : ${beninDateTime(incident.startedAt)}` : ''}{incident.endedAt ? ` · Fin : ${beninDateTime(incident.endedAt)}` : ''}</span>
-                                      {incident.description && <p>{incident.description}</p>}
-                                      {incident.consequence && <p>{incident.consequence}</p>}
-                                      {incident.cause && <small>Cause consignée : {incident.cause}</small>}
-                                      {incident.solution && <small>Suite donnée : {incident.solution}</small>}
-                                    </article>
-                                  )) : <span>Aucun incident lié à cette livraison n’est enregistré.</span>}
-                                </div>
-                              </section>
                               <section className="admin-delivery-fact">
                                 <h3>Point de récupération</h3>
                                 <dl>

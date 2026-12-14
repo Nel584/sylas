@@ -1533,10 +1533,10 @@ td small { color: var(--ink); margin-top: 4px; font-size: 9px; }
 .admin-assigned-delivery > summary::after { content: 'Détails +'; grid-column: 2; color: var(--brand-dark); font-size: 9px; font-weight: 800; }
 .admin-assigned-delivery[open] > summary::after { content: 'Réduire −'; }
 .admin-assigned-delivery > div { min-width: 0; display: grid; gap: 4px; }
-.admin-delivery-facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 13px -2px 0; padding-top: 13px; border-top: 1px solid var(--line); }
+.admin-delivery-facts { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 13px -2px 0; padding-top: 13px; border-top: 1px solid var(--line); }
 .admin-delivery-fact { min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: #FBFDFF; }
 .admin-delivery-fact h3 { margin: 0 0 10px; color: var(--ink); font-size: 11px; letter-spacing: .25px; text-transform: uppercase; }
-.admin-delivery-fact dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 0; }
+.admin-delivery-fact dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; margin: 0; }
 .admin-delivery-fact dl > div { min-width: 0; padding: 8px; border-radius: 8px; background: var(--white); }
 .admin-delivery-fact dt { margin-bottom: 4px; color: var(--muted); font-size: 8px; font-weight: 700; }
 .admin-delivery-fact dd { margin: 0; overflow-wrap: anywhere; color: var(--ink); font-size: 9px; line-height: 1.45; }
@@ -1544,6 +1544,7 @@ td small { color: var(--ink); margin-top: 4px; font-size: 9px; }
 .admin-delivery-fact dd a:hover { text-decoration: underline; }
 .admin-delivery-fact .admin-data-note { font-size: 8px; }
 .admin-delivery-trace-fact { border-color: rgba(var(--brand-rgb), .24); }
+.admin-delivery-trace-fact { order: -1; }
 .admin-delivery-trace-form { display: grid; gap: 8px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line); }
 .admin-delivery-trace-form label { display: grid; gap: 4px; color: var(--muted); font-size: 8px; font-weight: 700; }
 .admin-delivery-trace-form input { min-width: 0; width: 100%; min-height: 32px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--white); font: inherit; font-size: 9px; }
