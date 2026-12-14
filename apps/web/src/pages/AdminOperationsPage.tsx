@@ -24,7 +24,7 @@ const fieldsByType: Record<AdminRecordType, Field[]> = {
   incident: [
     { key: 'kind', label: 'Type d’incident', type: 'select', required: true, options: [['panne', 'Panne'], ['accident', 'Accident'], ['circulation', 'Circulation'], ['wrong_address', 'Adresse incorrecte'], ['client_absent', 'Client absent'], ['damaged', 'Colis endommagé'], ['dispute', 'Dispute'], ['other', 'Autre']] },
     { key: 'started_at', label: 'Début', type: 'datetime-local', required: true }, { key: 'ended_at', label: 'Fin', type: 'datetime-local' },
-    { key: 'vehicle', label: 'Véhicule / immatriculation' }, { key: 'consequence', label: 'Conséquence client / livraison', type: 'textarea' },
+    { key: 'vehicle', label: 'Véhicule / immatriculation' }, { key: 'description', label: 'Description de l’incident', type: 'textarea' }, { key: 'consequence', label: 'Conséquence client / livraison', type: 'textarea' },
     { key: 'cost', label: 'Coût associé (FCFA)', type: 'number', step: '1' }, { key: 'solution', label: 'Solution apportée', type: 'textarea' },
     { key: 'cause', label: 'Cause', type: 'textarea' }, { key: 'cause_confidence', label: 'Niveau de certitude', type: 'select', options: [['confirmed', 'Confirmée'], ['suspected', 'Supposée'], ['unknown', 'À déterminer']] },
   ],

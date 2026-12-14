@@ -1,10 +1,11 @@
 import hashlib
 from datetime import date, time, timedelta
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Appointment, AuthOtpChallenge, Category, EnterpriseProfile, MobileMoneyPayment, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
+from .models import Appointment, AppointmentStatusHistory, AuthOtpChallenge, Category, DeliveryLocationPoint, DeliveryRating, EnterpriseProfile, MobileMoneyPayment, PasswordResetChallenge, ProviderProfile, Service, User, WithdrawalRequest
 
 
 class AppointmentRulesTests(TestCase):
@@ -782,6 +783,14 @@ class AdminDriverAssignmentsTests(TestCase):
             role='provider',
             city='Parakou',
         )
+        ProviderProfile.objects.create(
+            user=assigned_provider,
+            business_name='Assigned Driver',
+            transport_modes=['motorcycle', 'car'],
+            vehicle_make_model='Current profile vehicle',
+            vehicle_registration='OLD-REG',
+            vehicle_verification_status='unverified',
+        )
         category = Category.objects.create(id='driver-assignment-test', name='Test')
         assigned_service = Service.objects.create(
             provider=assigned_provider,
@@ -810,7 +819,26 @@ class AdminDriverAssignmentsTests(TestCase):
             destination_district='Zogbadjè',
             destination_address='Rue du marché',
             amount=5000,
-            status='in_progress',
+            status='completed',
+            actual_start_at=timezone.now(),
+            actual_end_at=timezone.now(),
+            used_transport_mode='car',
+            used_vehicle_make_model='Toyota Corolla',
+            used_vehicle_registration='BJ-1234-AB',
+            used_vehicle_verification_status='verified',
+            used_vehicle_verified_at=timezone.now() - timedelta(days=1),
+            used_vehicle_verification_note='Pièces contrôlées',
+            used_vehicle_document_recorded=True,
+            used_driver_license_recorded=True,
+        )
+        AppointmentStatusHistory.objects.create(appointment=appointment, status='in_progress', changed_by=assigned_provider)
+        AppointmentStatusHistory.objects.create(appointment=appointment, status='completed', changed_by=customer)
+        DeliveryRating.objects.create(
+            appointment=appointment,
+            customer=customer,
+            provider=assigned_provider,
+            rating=4,
+            comment='Livraison soignée.',
         )
 
         response = APIClient().get(
@@ -830,7 +858,17 @@ class AdminDriverAssignmentsTests(TestCase):
         self.assertEqual(assigned_driver['deliveries'][0]['id'], str(appointment.id))
         self.assertEqual(assigned_driver['deliveries'][0]['provider_id'], str(assigned_provider.id))
         self.assertEqual(assigned_driver['deliveries'][0]['destination_address'], 'Rue du marché')
-        self.assertEqual(assigned_driver['deliveries'][0]['status'], 'in_progress')
+        self.assertEqual(assigned_driver['deliveries'][0]['status'], 'completed')
+        self.assertEqual(assigned_driver['deliveries'][0]['used_transport_mode'], 'car')
+        self.assertEqual(assigned_driver['deliveries'][0]['vehicle_summary']['vehicle_type'], 'car')
+        self.assertEqual(assigned_driver['deliveries'][0]['vehicle_summary']['make_model'], 'Toyota Corolla')
+        self.assertEqual(assigned_driver['deliveries'][0]['vehicle_summary']['registration'], 'BJ-1234-AB')
+        self.assertEqual(assigned_driver['deliveries'][0]['vehicle_summary']['verification_status'], 'verified')
+        self.assertTrue(assigned_driver['deliveries'][0]['vehicle_summary']['has_vehicle_document'])
+        self.assertTrue(assigned_driver['deliveries'][0]['vehicle_summary']['has_driver_license'])
+        self.assertEqual(assigned_driver['deliveries'][0]['customer_rating']['rating'], 4)
+        self.assertEqual(assigned_driver['deliveries'][0]['customer_rating']['comment'], 'Livraison soignée.')
+        self.assertEqual(assigned_driver['review_count'], 1)
         self.assertEqual(payload['service_only_drivers'], [{
             'id': str(service_only_provider.id),
             'name': 'Service Only Driver',
@@ -842,6 +880,34 @@ class AdminDriverAssignmentsTests(TestCase):
     def test_admin_driver_list_requires_internal_service_key(self):
         response = APIClient().get('/internal/admin/drivers/')
         self.assertEqual(response.status_code, 401)
+
+
+class SylasDemoSeedTests(TestCase):
+    def test_seed_creates_multi_driver_tracking_examples_and_is_idempotent(self):
+        call_command('seed_sylas_demo', verbosity=0)
+
+        demo_appointments = Appointment.objects.filter(notes__startswith='Exemple de démonstration')
+        self.assertEqual(demo_appointments.count(), 10)
+        self.assertEqual(DeliveryRating.objects.count(), 3)
+        self.assertEqual(MobileMoneyPayment.objects.count(), 3)
+        self.assertEqual(DeliveryLocationPoint.objects.count(), 30)
+
+        active_deliveries = demo_appointments.filter(status='in_progress')
+        self.assertEqual(active_deliveries.count(), 2)
+        self.assertTrue(all(delivery.used_transport_mode for delivery in active_deliveries))
+        self.assertTrue(all(delivery.location_points.count() == 5 for delivery in active_deliveries))
+
+        courier = User.objects.get(email='livreur@demo.sylas.local')
+        profile = courier.provider_profile
+        self.assertEqual(profile.review_count, 2)
+        self.assertEqual(float(profile.rating), 4.0)
+        self.assertTrue(profile.last_location_updated_at)
+
+        call_command('seed_sylas_demo', verbosity=0)
+        self.assertEqual(Appointment.objects.filter(notes__startswith='Exemple de démonstration').count(), 10)
+        self.assertEqual(DeliveryRating.objects.count(), 3)
+        self.assertEqual(MobileMoneyPayment.objects.count(), 3)
+        self.assertEqual(DeliveryLocationPoint.objects.count(), 30)
 
 
 class GpsTrackingTests(TestCase):

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { io } from 'socket.io-client';
-import type { Analytics, Appointment, AppointmentStatus, Category, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, Service, User } from './types';
+import type { Analytics, Appointment, AppointmentStatus, Category, CourierTransport, DeliveryRating, DriverLocation, MobileMoneyPayment, Notification, Service, User } from './types';
 import { apiRequest, mapAnalytics, mapAppointment, mapCategory, mapMobileMoneyPayment, mapService, mapUser } from './api';
 import { AppContext } from './appContextState';
 import type { RegistrationInput } from './appContextState';
@@ -286,10 +286,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return appointment;
   };
 
-  const updateAppointment = async (id: string, status: AppointmentStatus) => {
+  const updateAppointment = async (id: string, status: AppointmentStatus, transportMode?: CourierTransport) => {
     const raw = await apiRequest<Record<string, unknown>>(`/appointments/${id}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, ...(transportMode ? { transport_mode: transportMode } : {}) }),
     });
     const updated = mapAppointment(raw);
     setAppointments((current) => current.map((item) => item.id === id ? updated : item));
