@@ -241,6 +241,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } : current);
   };
 
+  const updateMyProfile = async (updates: Partial<Pick<User, 'name' | 'email' | 'phone' | 'city'>>) => {
+    const result = await apiRequest<{ user: Record<string, unknown> }>('/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+    const updated = mapUser(result.user);
+    localStorage.setItem('homeserve_user', JSON.stringify(updated));
+    setUser(updated);
+    return updated;
+  };
+
   const bookService = async ({
     service,
     date,
@@ -388,6 +399,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     register,
     logout,
     updateCurrentUser,
+    updateMyProfile,
     refreshData,
     openBooking: setSelectedService,
     closeBooking: () => setSelectedService(null),

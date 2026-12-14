@@ -2131,6 +2131,16 @@ td small { color: var(--ink); margin-top: 4px; font-size: 9px; }
 .customer-preference-field { display: grid; max-width: 440px; gap: 7px; color: var(--ink); font-size: 12px; font-weight: 700; }
 .customer-preference-field select { min-height: 43px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: var(--white); }
 .customer-profile-saved { color: #087b40 !important; }
+.account-info-edit-button { justify-self: start; }
+.customer-profile-heading .account-info-edit-button { margin-left: auto; flex: 0 0 auto; }
+.admin-panel-title .account-info-edit-button, .provider-panel-title .account-info-edit-button { margin-left: auto; }
+.account-info-edit-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; padding-top: 13px; border-top: 1px solid var(--line); }
+.account-info-edit-form > label { display: grid; gap: 7px; color: var(--ink); font-size: 12px; font-weight: 700; }
+.account-info-edit-form input { width: 100%; min-width: 0; min-height: 43px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: var(--white); font: inherit; }
+.account-info-edit-note { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.account-info-edit-error { grid-column: 1 / -1; margin: 0; }
+.account-info-edit-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 9px; }
+@media (max-width: 640px) { .account-info-edit-form { grid-template-columns: 1fr; } }
 .customer-help-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .customer-help-card { display: grid; align-content: start; justify-items: start; gap: 11px; min-height: 205px; padding: 20px; color: var(--ink); }
 .customer-help-card h2, .customer-help-card p { margin: 0; }

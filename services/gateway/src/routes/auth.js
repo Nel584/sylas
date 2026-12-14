@@ -93,6 +93,15 @@ const resetCompletionLimit = rateLimit({
   legacyHeaders: false,
   message: { message: 'Trop de tentatives. Réessayez dans quelques minutes.' },
 });
+const accountUpdate = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()).optional(),
+  phone: z.preprocess(
+    (value) => typeof value === 'string' ? value.trim().replace(/[\s()-]/g, '') : value,
+    z.union([z.string().regex(/^\+[1-9]\d{7,14}$/), z.literal(''), z.null()]),
+  ).optional(),
+  city: z.string().trim().max(80).optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, { message: 'Aucune information à modifier.' });
 const resetRequestBody = z.object({ email: z.string().trim().email().max(254) });
 const resetVerificationBody = z.object({
   requestId: z.string().uuid(),
@@ -322,6 +331,19 @@ router.post('/password-reset/complete', resetCompletionLimit, async (req, res, n
 
 router.get('/me', authenticate, async (req, res, next) => {
   return res.json({ user: safeUser(req.account) });
+});
+
+router.patch('/me', authenticate, async (req, res, next) => {
+  try {
+    const body = accountUpdate.parse(req.body);
+    const { data } = await dataService.patch(`/users/${req.user.sub}/`, body);
+    return res.json({ user: safeUser(data) });
+  } catch (error) {
+    if (error.response?.status === 400) {
+      return res.status(400).json({ message: 'Ces informations ne peuvent pas être enregistrées : vérifiez le nom, l’e-mail, le téléphone ou contactez l’assistance si ce compte existe déjà.' });
+    }
+    return next(error);
+  }
 });
 
 export default router;

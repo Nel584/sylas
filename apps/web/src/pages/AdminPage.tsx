@@ -6,6 +6,7 @@ import {
 import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BrandName from '../components/BrandName';
+import AccountInfoForm, { EditAccountInfoButton } from '../components/AccountInfoForm';
 import AdminTrackingView from '../components/AdminTrackingView';
 import StatusBadge from '../components/StatusBadge';
 import { apiRequest, fetchAdminDriverPhotoUrl, mapAdminDriverAssignments, mapAdminUser, mapWithdrawalRequest } from '../lib/api';
@@ -381,6 +382,7 @@ export default function AdminPage() {
   const [withdrawalRows, setWithdrawalRows] = useState<WithdrawalRequest[]>([]);
   const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
   const [updatingWithdrawal, setUpdatingWithdrawal] = useState<string | null>(null);
+  const [editingAccountInfo, setEditingAccountInfo] = useState(false);
   const [periodFrom, setPeriodFrom] = useState(() => `${localDateKey(new Date()).slice(0, 7)}-01`);
   const [periodTo, setPeriodTo] = useState(() => localDateKey(new Date()));
   const [periodAnalytics, setPeriodAnalytics] = useState<PeriodAnalytics | null>(null);
@@ -822,12 +824,15 @@ export default function AdminPage() {
 
       {view === 'profile' && <div className="admin-profile-grid">
         <section className="panel admin-panel">
-          <AdminPanelTitle icon={Building2} title="Informations du compte" />
-          <div className="admin-profile-card"><span className="admin-profile-avatar">{user.role === 'admin' ? 'SY' : user.avatar}</span><div><h2>{adminDisplayName}</h2><span className="admin-verified"><ShieldCheck size={15} /> Accès administrateur Sylas</span></div></div>
-          <AdminInfoRow label="Nom du compte" value={adminDisplayName} />
+          <AdminPanelTitle icon={Building2} title="Informations du compte" actionNode={!editingAccountInfo && <EditAccountInfoButton onClick={() => setEditingAccountInfo(true)} />} />
+          <div className="admin-profile-card"><span className="admin-profile-avatar">{user.role === 'admin' ? 'SY' : user.avatar}</span><div><h2>{user.name}</h2><span className="admin-verified"><ShieldCheck size={15} /> Accès administrateur Sylas</span></div></div>
+          {editingAccountInfo ? <AccountInfoForm user={user} onCancel={() => setEditingAccountInfo(false)} onSaved={() => setEditingAccountInfo(false)} /> : <>
+          <AdminInfoRow label="Nom du compte" value={user.name} />
           <AdminInfoRow label="Adresse e-mail" value={user.email} />
+          <AdminInfoRow label="Téléphone" value={user.phone || 'Non renseigné'} />
           <AdminInfoRow label="Ville" value={user.city || 'Non renseignée'} />
           <AdminInfoRow label="Statut du compte" value={user.isActive ? 'Actif' : 'Désactivé'} />
+          </>}
         </section>
         <section className="panel admin-panel">
           <AdminPanelTitle icon={ShieldCheck} title="Périmètre d’administration" />
@@ -1018,8 +1023,8 @@ function AdminMetric({ icon: Icon, label, value, detail, tone = 'default' }: { i
   return <article className={`admin-metric-card ${tone}`}><span><Icon size={22} /></span><div><small>{label}</small><strong>{value}</strong><em>{detail}</em></div></article>;
 }
 
-function AdminPanelTitle({ icon: Icon, title, action, actionLabel }: { icon: typeof Truck; title: string; action?: string; actionLabel?: string }) {
-  return <div className="admin-panel-title"><h2><Icon size={19} />{title}</h2>{action && <Link to={action}>{actionLabel} <ArrowRight size={14} /></Link>}</div>;
+function AdminPanelTitle({ icon: Icon, title, action, actionLabel, actionNode }: { icon: typeof Truck; title: string; action?: string; actionLabel?: string; actionNode?: ReactNode }) {
+  return <div className="admin-panel-title"><h2><Icon size={19} />{title}</h2>{action && <Link to={action}>{actionLabel} <ArrowRight size={14} /></Link>}{actionNode}</div>;
 }
 
 function AdminQuickAction({ icon: Icon, label, to }: { icon: typeof Truck; label: string; to: string }) {

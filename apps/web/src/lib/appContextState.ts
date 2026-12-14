@@ -70,6 +70,7 @@ export interface AppContextValue {
   register: (input: RegistrationInput) => Promise<User>;
   logout: () => void;
   updateCurrentUser: (updates: Pick<User, 'name' | 'phone'>) => void;
+  updateMyProfile: (updates: Partial<Pick<User, 'name' | 'email' | 'phone' | 'city'>>) => Promise<User>;
   refreshData: () => Promise<void>;
   openBooking: (service: Service) => void;
   closeBooking: () => void;
