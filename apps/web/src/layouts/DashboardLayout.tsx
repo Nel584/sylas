@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import BrandName from '../components/BrandName';
 import Logo from '../components/Logo';
 import MobileBottomNav from '../components/MobileBottomNav';
+import WelcomeBanner from '../components/WelcomeBanner';
 import { useApp } from '../lib/useApp';
 import { isCustomerRole } from '../lib/roles';
 
@@ -107,6 +108,7 @@ export default function DashboardLayout() {
               : <><div className="provider-user-chip"><span className="avatar small">{displayAvatar}</span><span><strong>{displayUserName}</strong><small>{user.role === 'admin' ? 'Espace admin' : isEnterprise ? 'Entreprise' : user.role}</small></span></div><button className="provider-profile-menu" onClick={() => setLogoutConfirmOpen(true)} aria-label="Options du compte"><LogOut size={17} /></button></>}
           </div>
         </header>
+        <WelcomeBanner />
         <main className="dashboard-content">
           {user.email.endsWith('@demo.sylas.local') && <aside className="sylas-demo-banner" role="note">
             <strong>Jeu de démonstration</strong>

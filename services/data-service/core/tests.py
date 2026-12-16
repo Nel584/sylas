@@ -10,11 +10,11 @@ from .models import Appointment, AppointmentStatusHistory, AuthOtpChallenge, Cat
 
 class AppointmentRulesTests(TestCase):
     def setUp(self):
-        self.customer = User.objects.create(name='Customer', email='c@example.com', password_hash='x', role='customer', city='Karachi')
-        self.provider = User.objects.create(name='Provider', email='p@example.com', password_hash='x', role='provider', city='Karachi')
+        self.customer = User.objects.create(name='Customer', email='c@example.com', password_hash='x', role='customer', city='Cotonou')
+        self.provider = User.objects.create(name='Provider', email='p@example.com', password_hash='x', role='provider', city='Cotonou')
         ProviderProfile.objects.create(user=self.provider, business_name='Test Provider')
         category = Category.objects.create(id='cleaning', name='Cleaning')
-        self.service = Service.objects.create(provider=self.provider, category=category, title='Deep cleaning', description='Test service description', city='Karachi', price=5000)
+        self.service = Service.objects.create(provider=self.provider, category=category, title='Deep cleaning', description='Test service description', city='Cotonou', price=5000)
 
     def test_provider_slot_collision_is_prevented(self):
         visit_date = date.today() + timedelta(days=1)
@@ -23,7 +23,7 @@ class AppointmentRulesTests(TestCase):
             Appointment.objects.create(service=self.service, customer=self.customer, provider=self.provider, date=visit_date, time=time(10, 0), address='Another address', amount=5000)
 
     def test_serializer_rejects_provider_service_mismatch(self):
-        other_provider = User.objects.create(name='Other Provider', email='other@example.com', password_hash='x', role='provider', city='Karachi')
+        other_provider = User.objects.create(name='Other Provider', email='other@example.com', password_hash='x', role='provider', city='Cotonou')
         ProviderProfile.objects.create(user=other_provider, business_name='Other Provider')
         client = APIClient()
         response = client.post('/internal/appointments/', {
@@ -42,7 +42,7 @@ class AppointmentRulesTests(TestCase):
             email='enterprise@example.com',
             password_hash='x',
             role='enterprise',
-            city='Karachi',
+            city='Cotonou',
         )
         response = APIClient().post('/internal/appointments/', {
             'service_id': str(self.service.id),
@@ -172,7 +172,7 @@ class RegistrationRulesTests(TestCase):
             'email': 'PROVIDER2@example.com',
             'password_hash': 'hashed-password',
             'role': 'provider',
-            'city': 'Karachi',
+            'city': 'Cotonou',
             'is_active': True,
         }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
         self.assertEqual(response.status_code, 201)
@@ -180,14 +180,14 @@ class RegistrationRulesTests(TestCase):
         self.assertTrue(ProviderProfile.objects.filter(user=user).exists())
 
     def test_email_uniqueness_is_case_insensitive(self):
-        User.objects.create(name='Existing', email='existing@example.com', password_hash='x', role='customer', city='Karachi')
+        User.objects.create(name='Existing', email='existing@example.com', password_hash='x', role='customer', city='Cotonou')
         client = APIClient()
         response = client.post('/internal/users/', {
             'name': 'Duplicate',
             'email': 'EXISTING@example.com',
             'password_hash': 'x',
             'role': 'customer',
-            'city': 'Karachi',
+            'city': 'Cotonou',
         }, format='json', HTTP_X_INTERNAL_KEY='development-internal-key-change-me')
         self.assertEqual(response.status_code, 400)
 

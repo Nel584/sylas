@@ -2596,3 +2596,80 @@ th, .sylas-tariff-table th, .admin-table th, .enterprise-delivery-table th {
   .tracking-inline-details { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; padding: 12px; }
   .tracking-inline-details .tracking-inline-route { grid-column: 1 / -1; }
 }
+
+/* Welcome Banner */
+.welcome-banner {
+  position: fixed;
+  top: 74px;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 16px 24px;
+  background: linear-gradient(90deg, var(--brand) 0%, var(--ink) 100%);
+  color: var(--white);
+  box-shadow: var(--shadow-lg);
+  animation: welcome-banner-slide 0.4s ease;
+}
+@keyframes welcome-banner-slide {
+  from { transform: translateY(-100%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.welcome-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+}
+.welcome-banner-icon {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(var(--white-rgb), .2);
+  font-size: 16px;
+}
+.welcome-banner-content p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--white);
+  font-weight: 500;
+}
+.welcome-banner-dismiss {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(var(--white-rgb), .3);
+  border-radius: 50%;
+  background: rgba(var(--white-rgb), .1);
+  color: var(--white);
+  transition: .2s ease;
+}
+.welcome-banner-dismiss:hover {
+  background: rgba(var(--white-rgb), .2);
+  border-color: rgba(var(--white-rgb), .5);
+}
+@media (max-width: 900px) {
+  .welcome-banner { top: 64px; padding: 14px 16px; gap: 12px; }
+  .welcome-banner-content p { font-size: 12px; }
+}
+@media (max-width: 640px) {
+  .welcome-banner { top: 64px; padding: 12px 14px; gap: 10px; }
+  .welcome-banner-icon { width: 28px; height: 28px; font-size: 14px; }
+  .welcome-banner-content p { font-size: 11px; }
+  .welcome-banner-dismiss { width: 32px; height: 32px; }
+}
+.provider-shell .welcome-banner,
+.admin-shell .welcome-banner,
+.enterprise-shell .welcome-banner {
+  top: 64px;
+}

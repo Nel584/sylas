@@ -207,7 +207,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     const activeUser = await persistSession(result.token, result.user);
-    showToast('Bon retour sur Sylas.');
+    const welcomeMessages: Record<string, string> = {
+      customer: `Bon retour, ${activeUser.name.split(' ')[0]} ! Votre espace Particulier vous attend.`,
+      provider: `Bonjour ${activeUser.name.split(' ')[0]} ! Prêt à livrer avec Sylas ?`,
+      enterprise: `Bienvenue ${activeUser.name.split(' ')[0]} ! Votre espace Entreprise est prêt.`,
+      admin: 'Bonjour Sylas ! Bienvenue dans l\'espace Administration.',
+    };
+    showToast(welcomeMessages[activeUser.role] || `Bon retour sur Sylas, ${activeUser.name.split(' ')[0]} !`);
     return activeUser;
   };
 
@@ -217,7 +223,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify(input),
     });
     const activeUser = await persistSession(result.token, result.user);
-    showToast('Votre compte Sylas est créé. Bienvenue !');
+    const welcomeMessages: Record<string, string> = {
+      customer: `Bienvenue ${activeUser.name.split(' ')[0]} ! Votre compte Particulier est créé. Créez votre première livraison.`,
+      provider: `Bienvenue ${activeUser.name.split(' ')[0]} ! Votre espace Livreur est prêt. Complétez votre profil pour recevoir des courses.`,
+      enterprise: `Bienvenue ${activeUser.name.split(' ')[0]} ! Votre espace Entreprise est créé. Complétez votre profil pour démarrer.`,
+      admin: 'Bienvenue Sylas ! Votre accès Administration est activé.',
+    };
+    showToast(welcomeMessages[activeUser.role] || `Votre compte Sylas est créé. Bienvenue ${activeUser.name.split(' ')[0]} !`);
     return activeUser;
   };
 
